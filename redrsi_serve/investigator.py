@@ -390,6 +390,9 @@ class TaskNotesManager:
         )
         if outcome_class == "CANDIDATE_ADOPTED":
             self.add_fact(f"[R{round_num} Adopted] {hypothesis} -> {result_summary}", round_num)
+        elif outcome_class == "BENCHMARK_TIMEOUT":
+            # Keep the observation visible without falsifying the optimization hypothesis.
+            self.add_fact(f"[R{round_num} Budget exceeded] {result_summary} | {hypothesis}", round_num)
         elif outcome_class == "CANDIDATE_REJECTED":
             self.add_falsified(hypothesis, result_summary, round_num)
         if next_clues is not None:

@@ -319,6 +319,8 @@ class SharedOptimizationBoard:
             "violations": wm.get("violations") or [],
             "effective_slo": copy.deepcopy(op.get("effective_slo") or {}),
             "g": op.get("g"), "eps": op.get("eps"),
+            **{k: op[k] for k in ("adaptive_repeats", "noise_band_pct", "benchmark_timeout_factor",
+                                  "best_validated_ms") if k in op},
             "drift_threshold": op.get("drift_threshold"), "n_repeats": op.get("n_repeats"),
             "cv_req": op.get("cv_req"), "cv_run": op.get("cv_run"),
             "client_concurrency": op.get("client_concurrency"),

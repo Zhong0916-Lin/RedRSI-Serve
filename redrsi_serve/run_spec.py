@@ -138,6 +138,14 @@ def validate_run_spec(spec: Any) -> Dict[str, Any]:
     if gates is not None:
         if not isinstance(gates, dict):
             raise RunSpecError("gates must be an object")
+        if "benchmark_timeout_factor" in gates:
+            _num(gates["benchmark_timeout_factor"], "gates.benchmark_timeout_factor", minimum=1.0)
+        if "adaptive_repeats" in gates and type(gates["adaptive_repeats"]) is not bool:
+            raise RunSpecError("gates.adaptive_repeats must be a boolean")
+        if "adaptive_min_gain_pct" in gates:
+            _num(gates["adaptive_min_gain_pct"], "gates.adaptive_min_gain_pct", minimum=0.0)
+            if not gates.get("adaptive_repeats"):
+                raise RunSpecError("adaptive_min_gain_pct requires adaptive_repeats")
         if "gain_multiplier" in gates:
             _num(gates["gain_multiplier"], "gates.gain_multiplier", minimum=0.0, allow_zero=False)
         for k in ("drift_floor_pct", "track_regression_cap_pct"):
@@ -553,6 +561,19 @@ def build_operating_point(
         op["baseline_windows"] = copy.deepcopy(windows)
         op["baseline_all_feasible"] = all(compute_watermark(w, effective)["feasible"] for w in windows)
         op["champion_all_feasible"] = op["baseline_all_feasible"]
+    policy = spec.get("gates") or {}
+    if "benchmark_timeout_factor" in policy:
+        op["benchmark_timeout_factor"] = policy["benchmark_timeout_factor"]
+        op["best_validated_ms"] = snapshot["drain_ms"]
+    if policy.get("adaptive_repeats"):
+        drains = baseline_run_drains_ms or [w.get("latency_ms") for w in windows or []]
+        if len(drains) != 3 or not all(_is_number(t) and t > 0 for t in drains):
+            raise RunSpecError("adaptive repeats require three valid baseline durations")
+        center = statistics.median(drains)
+        # Same sign and scale as candidate gain, measured against the median.
+        op["adaptive_repeats"] = True
+        op["noise_band_pct"] = max(abs(center / t - 1) for t in drains) * 100
+        op["g"] = policy.get("adaptive_min_gain_pct", 0.0)
     op.setdefault("champion_all_feasible", champion_wm["feasible"])
     return op
 
@@ -595,6 +616,8 @@ def refresh_champion_from_retest(op: Dict[str, Any], measurement: Dict[str, Any]
     wm = compute_watermark(snapshot, op["effective_slo"])
     if snapshot["drain_ms"] is None or not wm["feasible"]:
         raise RunSpecError("only validated, feasible measurements can refresh the champion")
+    if "benchmark_timeout_factor" in op:
+        op["best_validated_ms"] = min(op["best_validated_ms"], snapshot["drain_ms"])
     op["champion_snapshot"] = snapshot
     op["champion_viol"] = wm["viol"]
     op["champion_all_feasible"] = True
@@ -885,6 +908,46 @@ def evaluate_window_block(windows: Sequence[Dict[str, Any]], op: Dict[str, Any])
     verdict = evaluate_watermark_decision(summary, op)
     verdict.update(evidence_valid=True, service_failure=False)
     return verdict
+
+
+def benchmark_matches(op: Dict[str, Any], concurrency: int, inputs: Sequence[Any],
+                      digest: str, output_len: int) -> bool:
+    """Only compare full windows at the same frozen load and output budget."""
+    if (concurrency != op.get("client_concurrency") or len(inputs) != op.get("requests")
+            or not digest or digest != op.get("input_order_digest")):
+        return False
+    expected = op.get("expected_osl")
+    return expected is None or all(
+        (item[1] if isinstance(item, tuple) and len(item) == 2 else output_len) == expected
+        for item in inputs
+    )
+
+
+def adaptive_verdict(windows: Sequence[Dict[str, Any]], op: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return None only when another independent window could change the vote."""
+    if not 1 <= len(windows) <= 3:
+        raise ValueError("expected one to three windows")
+    # Keep all per-request checks, including hard SLOs on every raw repeat.
+    outcome = evaluate_window_block(windows, dict(op, n_repeats=len(windows)))
+    if not outcome.get("evidence_valid") or outcome.get("service_failure") or not outcome.get("feasible"):
+        return outcome
+
+    ref = op["champion_snapshot"]["drain_ms"]
+    votes = [drain_gain_ok(w["latency_ms"], ref, op["g"]) for w in windows]
+    if len(windows) == 1:
+        if abs((ref / windows[0]["latency_ms"] - 1) * 100) <= op["noise_band_pct"] + 1e-9:
+            return None
+        rule = "outside_baseline_band"
+    elif len(windows) == 2:
+        if votes[0] != votes[1]:
+            return None
+        rule = "agreement"
+    else:
+        rule = "majority"
+    # For two agreeing votes or a three-way majority, the median is on the
+    # same side of the gain floor. Preserve the first-feasible SLO exception.
+    outcome.update(votes=votes, stopping_rule=rule, noise_band_pct=op["noise_band_pct"])
+    return outcome
 
 
 # ---------------------------------------------------------------------------
