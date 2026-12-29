@@ -83,6 +83,10 @@ class WorkflowArtifactChecks(unittest.TestCase):
             self.assertIn("runtime_overview", evidence)
             self.assertIn("workflow_config", evidence)
             self.assertIn("task_notes", evidence)
+            self.assertIn("cannbot_references", evidence["runtime_overview"])
+            self.assertEqual(evidence["runtime_overview"]["cannbot_references"]["status"], "not_applicable")
+            self.assertIn("cannbot_reference_audit", evidence)
+            self.assertNotIn("file_sha256", json.dumps(evidence["runtime_overview"]["cannbot_references"]))
             self.assertEqual(evidence["snapshot"].get("stage_waterfall"),
                              evidence["runtime_overview"].get("stage_waterfall"))
             self.assertTrue(evidence["snapshot"].get("profile_status", {}).get("profile_basis") == "fast"
