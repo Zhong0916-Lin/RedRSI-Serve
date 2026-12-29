@@ -89,6 +89,7 @@ class ResidentSGLangEngine(
         public_accuracy_dataset: str = "",
         public_accuracy_limit: int = 200,
         public_accuracy_max_drop_pct: float = 1.0,
+        cannbot_reference_root: str = "",
         disable_hot_runtime: bool = False,
         skip_runtime_profiling: bool = False,
         profile_mode: str = "full_shape",
@@ -127,6 +128,10 @@ class ResidentSGLangEngine(
         self.public_accuracy_limit: int = int(public_accuracy_limit)
         self.public_accuracy_max_drop_pct: float = float(public_accuracy_max_drop_pct)
         self.public_accuracy_reference: Dict[str, Any] = {}
+        self.cannbot_reference_root: str = str(cannbot_reference_root or "").strip()
+        self.cannbot_reference_catalog_path: str = ""
+        self.cannbot_reference_refresh: Dict[str, Any] = {}
+        self.cannbot_reference_catalog_error: str = ""
         self.agent_session_golden_turn2_ref: str = ""
         self.latest_agent_session_breakdown: Optional[Dict[str, Any]] = None
         self.master_ip = _detect_local_ip()

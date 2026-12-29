@@ -1,0 +1,489 @@
+{
+  "schema_version": 1,
+  "name": "cannbot-operator-communication",
+  "scope": "Curated read-only source catalog for Ascend operator and communication references. Entries are source paths, not copied knowledge. Use only as advisory reference; current source/profile evidence wins.",
+  "sources": {
+    "cannbot-knowledge": {
+      "root_name": "cannbot-knowledge",
+      "commit": "94b8491fee3d3ebe711164cf2c06553d6fc40c06"
+    },
+    "cannbot-skills": {
+      "root_name": "cannbot-skills",
+      "commit": "78b4e88f4d9908011493b43a442ce706ca12e3a2"
+    }
+  },
+  "entries": [
+    {
+      "id": "ascendc-tiling-search-roles",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/tiling/tiling_search_parameter_roles_and_semantic_constraints.md",
+      "roles": [
+        "kernel_attn",
+        "kernel_moe",
+        "kernel_norm",
+        "model_layer"
+      ],
+      "keywords": [
+        "tiling",
+        "buffer",
+        "ub",
+        "l1",
+        "l0",
+        "shape",
+        "specialization",
+        "constraint",
+        "parameters"
+      ],
+      "sha256": "d40c7c834c118c035da95102aaa51b561fbfd0e2efde16c15bea1adb26bdb42e"
+    },
+    {
+      "id": "ascendc-buffer-capacity-formulas",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/tiling/buffer_capacity_formulas_and_branch_boundaries.md",
+      "roles": [
+        "kernel_attn",
+        "kernel_moe",
+        "kernel_norm"
+      ],
+      "keywords": [
+        "tiling",
+        "buffer",
+        "ub",
+        "l1",
+        "l0",
+        "capacity",
+        "alignment",
+        "quantization"
+      ],
+      "sha256": "c6937d124b2d63d94daa2d1b40c7c34a139e0aeb929edf91dd26e65c57751021"
+    },
+    {
+      "id": "ascendc-shape-specialization-dispatch",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/tiling/shape_specialization_dispatch_and_shared_resources.md",
+      "roles": [
+        "kernel_attn",
+        "kernel_moe",
+        "kernel_norm"
+      ],
+      "keywords": [
+        "tiling",
+        "shape",
+        "specialization",
+        "dispatch",
+        "tilingkey",
+        "branch"
+      ],
+      "sha256": "09fc71b31c9715e7bf695e993a46ffe2cd8ad0518eaf7969628ffa9fd246c515"
+    },
+    {
+      "id": "ascendc-vector-shape-tiling",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/tiling/vector_shape_tiling_source_observations.md",
+      "roles": [
+        "kernel_norm",
+        "kernel_attn"
+      ],
+      "keywords": [
+        "vector",
+        "tiling",
+        "shape",
+        "template",
+        "norm"
+      ],
+      "sha256": "8ac5043aab222ae483c8289a9048f176edcbf9b18fa745218f158e8a8f3b1301"
+    },
+    {
+      "id": "ascendc-attention-memory-budget",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/attention/tiling_memory_budget_and_streaming_limits.md",
+      "roles": [
+        "kernel_attn"
+      ],
+      "keywords": [
+        "attention",
+        "tiling",
+        "memory",
+        "ub",
+        "l1",
+        "l0",
+        "workspace",
+        "streaming"
+      ],
+      "sha256": "fd3cf7e4dcd76ee9e0ec3a3a38732d256b7e8cb42b6f6586a649b5cce5f928c7"
+    },
+    {
+      "id": "ascendc-online-softmax-state",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/attention/online_softmax_state_and_partition_merge.md",
+      "roles": [
+        "kernel_attn"
+      ],
+      "keywords": [
+        "attention",
+        "softmax",
+        "online",
+        "tiling",
+        "merge",
+        "kv"
+      ],
+      "sha256": "c69b34d206913c0a34d93c2e913379f059283fe33ec8082e837e0406523b392d"
+    },
+    {
+      "id": "ascendc-flashattention-tiling-routing",
+      "repo": "knowledge",
+      "path": "knowledge/contrib/ascendc/runbooks/performance/p115_flashattention_tiling_routing.md",
+      "roles": [
+        "kernel_attn"
+      ],
+      "keywords": [
+        "attention",
+        "flash",
+        "flashattention",
+        "tiling",
+        "routing",
+        "a2"
+      ],
+      "sha256": "dca754c834ac134b887e9d868d452badfc1ea717f8932cc06b71d2bc94b5f7b9"
+    },
+    {
+      "id": "ascendc-rmsnorm-fp32-rne",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/runbooks/precision/rmsnorm_fp32_internal_single_rne_downcast.md",
+      "roles": [
+        "kernel_norm"
+      ],
+      "keywords": [
+        "rmsnorm",
+        "norm",
+        "fp32",
+        "precision",
+        "rounding"
+      ],
+      "sha256": "317aae0f3d31b762b561521a60445e562fc593ea0312174f03d2be18c06fad29"
+    },
+    {
+      "id": "ascendc-reduction-multiaxis-tiling",
+      "repo": "knowledge",
+      "path": "knowledge/contrib/ascendc/runbooks/performance/p109_reduction_multi_axis_tiling.md",
+      "roles": [
+        "kernel_norm"
+      ],
+      "keywords": [
+        "reduction",
+        "tiling",
+        "norm",
+        "vector"
+      ],
+      "sha256": "fd1a580dbd92b03a43afac4b6fc45c74ce6f81ee2baee36bfee94eb24e5ce9a0"
+    },
+    {
+      "id": "ascendc-moe-capacity-routing",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/moe/moe_capacity_formulas_and_routing_assumptions.md",
+      "roles": [
+        "kernel_moe",
+        "comm_compile"
+      ],
+      "keywords": [
+        "moe",
+        "expert",
+        "capacity",
+        "routing",
+        "dispatch",
+        "combine",
+        "ep"
+      ],
+      "sha256": "1e6503cc506ed992a1c0eb577bd4ea91dc56c05ae8288b912f4d05e28388e364"
+    },
+    {
+      "id": "ascendc-moe-fusion-metadata-overlap",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/moe/moe_fusion_internal_metadata_and_overlap_conditions.md",
+      "roles": [
+        "kernel_moe",
+        "comm_compile"
+      ],
+      "keywords": [
+        "moe",
+        "fusion",
+        "metadata",
+        "overlap",
+        "dispatch",
+        "combine"
+      ],
+      "sha256": "e5e4021d840cbf80e552c48cfe525cb588482e85d7b649861648b47239ddbb57"
+    },
+    {
+      "id": "ascendc-mc2-communication-fusion",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/communications/mc2_communication_fusion_patterns.md",
+      "roles": [
+        "comm_compile",
+        "kernel_moe",
+        "pd_kv_transport"
+      ],
+      "keywords": [
+        "mc2",
+        "communication",
+        "hccl",
+        "rank",
+        "hccs",
+        "rdma",
+        "overlap",
+        "fusion"
+      ],
+      "sha256": "6db6efa0f605c7e03512123d2ec62513eb1c9f345705c3af157031baa43bfcad"
+    },
+    {
+      "id": "ascendc-hccl-commit-peer-counts",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/communications/hccl_commit_flag_and_peerwise_counts.md",
+      "roles": [
+        "comm_compile",
+        "pd_kv_transport"
+      ],
+      "keywords": [
+        "hccl",
+        "communication",
+        "alltoallv",
+        "moe",
+        "rank",
+        "commit",
+        "buffer"
+      ],
+      "sha256": "a8463121fcafc58e27f99cd27d41b673a08c2fca259992968e5f31f82fd5bf48"
+    },
+    {
+      "id": "ascendc-local-matmul-communication-overlap",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/communications/local_matmul_and_communication_dependencies.md",
+      "roles": [
+        "comm_compile",
+        "kernel_moe"
+      ],
+      "keywords": [
+        "mc2",
+        "communication",
+        "matmul",
+        "overlap",
+        "tiling",
+        "local",
+        "dependency"
+      ],
+      "sha256": "bd006df58ebc4dfad4a401c9d18b570d5cdb2c03607b122472b5d54383bc65d7"
+    },
+    {
+      "id": "ascendc-communication-timing-bandwidth",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/performance/communication_timing_and_bandwidth.md",
+      "roles": [
+        "comm_compile",
+        "pd_kv_transport"
+      ],
+      "keywords": [
+        "communication",
+        "bandwidth",
+        "timing",
+        "shmem",
+        "multi-card",
+        "measurement"
+      ],
+      "sha256": "5613ad30d2f01a7e1a7d164280b069ec71f6594fee9085455f175481e8619224"
+    },
+    {
+      "id": "ascendc-mc2-compatibility-fallback",
+      "repo": "knowledge",
+      "path": "knowledge/model/inference/runbooks/runtime/mc2_fused_comm_op_compatibility_fallback.md",
+      "roles": [
+        "comm_compile",
+        "kernel_moe"
+      ],
+      "keywords": [
+        "mc2",
+        "communication",
+        "compatibility",
+        "fallback",
+        "moe",
+        "a2"
+      ],
+      "sha256": "e47625d2f346e7ed17db9448c3b1aed3d76eee96c7b68b64f69f507019902830"
+    },
+    {
+      "id": "ascendc-moe-hccl-buffsize",
+      "repo": "knowledge",
+      "path": "knowledge/model/inference/runbooks/runtime/moe_dispatch_combine_hccl_buffsize.md",
+      "roles": [
+        "kernel_moe",
+        "comm_compile"
+      ],
+      "keywords": [
+        "moe",
+        "dispatch",
+        "combine",
+        "hccl",
+        "buffsize",
+        "buffer",
+        "a3"
+      ],
+      "sha256": "420ddaa2a4348d9af8024f2b1408d990c15265f915b212ea059e907a89d539ab"
+    },
+    {
+      "id": "ascendc-mc2-dedicated-comm-domain",
+      "repo": "knowledge",
+      "path": "knowledge/model/inference/optimizations/rules/mc2_dedicated_comm_domain.md",
+      "roles": [
+        "comm_compile",
+        "kernel_moe"
+      ],
+      "keywords": [
+        "mc2",
+        "dispatch",
+        "combine",
+        "hccl",
+        "domain",
+        "ep",
+        "tp",
+        "cp"
+      ],
+      "sha256": "2e44732d888ebd59ffdb49012d6468898b76892b6c646388f772bcd7901b9ba9"
+    },
+    {
+      "id": "vllm-ascend-fused-mc2-ffn",
+      "repo": "knowledge",
+      "path": "knowledge/model/inference/guides/integration/vllm_ascend_fused_mc2_ffn_host_contract.md",
+      "roles": [
+        "comm_compile",
+        "kernel_moe",
+        "model_layer"
+      ],
+      "keywords": [
+        "vllm",
+        "ascend",
+        "mc2",
+        "ffn",
+        "host",
+        "ep",
+        "weight",
+        "buffer"
+      ],
+      "sha256": "e9983cd5ef5ed495b4fb7a87c7746b36c01a55380f0756cdf2a08a9afa81d0f1"
+    },
+    {
+      "id": "ascendc-profiler-bottleneck-hypotheses",
+      "repo": "knowledge",
+      "path": "knowledge/ops/ascendc/guides/performance/profiler_metrics_and_bottleneck_hypotheses.md",
+      "roles": [
+        "kernel_attn",
+        "kernel_moe",
+        "kernel_norm",
+        "comm_compile"
+      ],
+      "keywords": [
+        "profiler",
+        "bottleneck",
+        "metrics",
+        "utilization",
+        "pipeline",
+        "memory"
+      ],
+      "sha256": "06b8e25d42cd5f63165e68b17ecaf440e979dc5622037f38d000b0b44562306a"
+    },
+    {
+      "id": "cannbot-skill-ascendc-tiling-design",
+      "repo": "skills",
+      "path": "ops/ascendc-tiling-design/SKILL.md",
+      "roles": [
+        "kernel_attn",
+        "kernel_moe",
+        "kernel_norm",
+        "model_layer"
+      ],
+      "keywords": [
+        "tiling",
+        "buffer",
+        "ub",
+        "l1",
+        "l0",
+        "design",
+        "multi-core"
+      ],
+      "sha256": "80b9883f0dd432a0bbc75c6aa1a651fd6aa8a263fe1109efc09335df12335ff9"
+    },
+    {
+      "id": "cannbot-skill-ascendc-perf-optimize",
+      "repo": "skills",
+      "path": "ops/ascendc-perf-optimize/SKILL.md",
+      "roles": [
+        "kernel_attn",
+        "kernel_moe",
+        "kernel_norm"
+      ],
+      "keywords": [
+        "performance",
+        "tiling",
+        "pipeline",
+        "profile",
+        "optimization",
+        "mc2"
+      ],
+      "sha256": "f457b931740a58099038d9d84f2d9b7f875f9270a9786a9e4e5257cb4436989c"
+    },
+    {
+      "id": "cannbot-skill-ascendc-mc2-best-practice",
+      "repo": "skills",
+      "path": "ops/ascendc-mc2-best-practice/SKILL.md",
+      "roles": [
+        "comm_compile",
+        "kernel_moe",
+        "pd_kv_transport"
+      ],
+      "keywords": [
+        "mc2",
+        "communication",
+        "hccl",
+        "matmul",
+        "dispatch",
+        "combine",
+        "overlap"
+      ],
+      "sha256": "f362cd1d296e6fda2d5b473c949e3988a89000e10d22c49b22872e57cc10b71e"
+    },
+    {
+      "id": "cannbot-skill-hccl-ccu-best-practice",
+      "repo": "skills",
+      "path": "communication/hccl-ccu-best-practice/SKILL.md",
+      "roles": [
+        "comm_compile",
+        "pd_kv_transport"
+      ],
+      "keywords": [
+        "hccl",
+        "hccom",
+        "ccu",
+        "communication",
+        "stream",
+        "algorithm"
+      ],
+      "sha256": "9847d3dc2f15dab91a09d95b7fdae8c6452cbea1d1b6eaaa70df73d1ef577608"
+    },
+    {
+      "id": "cannbot-skill-ascendc-performance-best-practices",
+      "repo": "skills",
+      "path": "ops/ascendc-performance-best-practices/SKILL.md",
+      "roles": [
+        "kernel_attn",
+        "kernel_moe",
+        "kernel_norm"
+      ],
+      "keywords": [
+        "performance",
+        "tiling",
+        "pipeline",
+        "memory",
+        "optimization"
+      ],
+      "sha256": "569dcf52bdc589f55af024b34714cc0ef352d5b3f69a0280e64a36f1a957e406"
+    }
+  ]
+}

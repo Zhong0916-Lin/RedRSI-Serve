@@ -245,10 +245,25 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
         public_accuracy_dataset=str(getattr(args, "public_accuracy_dataset", "") or ""),
         public_accuracy_limit=int(getattr(args, "public_accuracy_limit", 200)),
         public_accuracy_max_drop_pct=float(getattr(args, "public_accuracy_max_drop_pct", 1.0)),
+        cannbot_reference_root=str(
+            getattr(args, "cannbot_reference_root", "") or os.environ.get("REDRSI_CANNBOT_REFERENCE_ROOT", "")
+        ),
         disable_hot_runtime=cold_only,
         skip_runtime_profiling=is_bare_direct,
         profile_mode=str(getattr(args, "profile_mode", "full_shape") or "full_shape"),
     )
+    if engine.cannbot_reference_root:
+        try:
+            from redrsi_serve.cannbot_reference import resolve_cannbot_catalog
+            resolved_catalog_path = run_dir / "cannbot_operator_catalog.runtime.json"
+            resolved = resolve_cannbot_catalog(
+                engine.cannbot_reference_root, output_path=resolved_catalog_path,
+            )
+            engine.cannbot_reference_catalog_path = str(resolved_catalog_path)
+            engine.cannbot_reference_refresh = dict(resolved.get("catalog_refresh") or {})
+        except Exception as exc:
+            engine.cannbot_reference_catalog_error = f"{type(exc).__name__}: {exc}"
+            print(f"[RedRSI-Serve] CANNBot reference catalog unavailable: {engine.cannbot_reference_catalog_error}", flush=True)
     if args.engine_env_json:
         engine.env_overrides = {
             str(k): str(v) for k, v in json.loads(args.engine_env_json).items()
@@ -457,6 +472,9 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
             "public_accuracy_dataset": str(getattr(engine, "public_accuracy_dataset", "") or ""),
             "public_accuracy_limit": int(getattr(engine, "public_accuracy_limit", 0) or 0),
             "public_accuracy_max_drop_pct": float(getattr(engine, "public_accuracy_max_drop_pct", 1.0)),
+            "cannbot_reference_root": str(getattr(engine, "cannbot_reference_root", "") or ""),
+            "cannbot_reference_catalog_path": str(getattr(engine, "cannbot_reference_catalog_path", "") or ""),
+            "cannbot_reference_refresh": dict(getattr(engine, "cannbot_reference_refresh", {}) or {}),
         }, indent=2))
         scheduler.start()
         if args.agent_mode in ("serial", "direct"):
@@ -889,6 +907,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--public-accuracy-dataset", default="", help="Optional local GSM8K test JSONL for public task-accuracy fallback after a borderline golden failure")
     p_start.add_argument("--public-accuracy-limit", type=int, default=200, help="Number of GSM8K questions used by the optional fallback (0 = full test split)")
     p_start.add_argument("--public-accuracy-max-drop-pct", type=float, default=1.0, help="Allowed public accuracy drop in percentage points for fallback rescue (default 1.0; coarse non-inferiority check)")
+    p_start.add_argument("--cannbot-reference-root", default="", help="Optional local directory containing read-only cannbot-knowledge and cannbot-skills for Ascend operator/communication reference excerpts")
     runtime_mode = p_start.add_mutually_exclusive_group()
     runtime_mode.add_argument("--weight-resident-only", action="store_true", help="Explicitly lock search to weight-resident hot swaps only")
     runtime_mode.add_argument("--force-cold-restart", action="store_true", help="Disable hot updates and restart the engine for every candidate that passes preflight, preserving agent mode")

@@ -26,6 +26,7 @@ from redrsi_serve.analyze_conversation import (
     start_round_conversation,
 )
 from redrsi_serve.ast_digest import build_target_digest
+from redrsi_serve.cannbot_reference import compact_cannbot_reference_context, retrieve_cannbot_references
 from redrsi_serve.board import (
     FROZEN_CORE_PATTERNS,
     HOT_RESIDENT_KEY_NAMES,
@@ -458,6 +459,12 @@ class ParallelNestedWorkflowRunner:
                 vendor=str(acc_prof.get("vendor") or ""),
                 workload_observation=((board_full.get("profiler_report") or {}).get("full_workload_observation") or {}),
             )
+            cannbot_reference_audit = retrieve_cannbot_references(
+                snap, self.role,
+                getattr(self.scheduler.engine, "cannbot_reference_root", "") or "",
+                catalog_path=getattr(self.scheduler.engine, "cannbot_reference_catalog_path", "") or None,
+            )
+            cannbot_references = compact_cannbot_reference_context(cannbot_reference_audit)
             ortho_info = summarize_board_breakers_and_ortho(self.role, board_full, self.repo_root)
             seed_files = self._discover_seed_files(snap)
             premount_targets: List[Dict[str, str]] = []
@@ -577,6 +584,7 @@ class ParallelNestedWorkflowRunner:
                 "workload_observation":snap.get("workload_observation"),
                 "profiler_verified_python_hotpaths": snap.get("profiler_verified_python_hotpaths"),
                 "workload_vs_launch_diagnostics": wl_diags,
+                "cannbot_references": cannbot_references,
                 "orthogonal_exploration": ortho_info,
                 "current_launch": snap.get("current_launch"),
                 "runtime_context": snap.get("runtime_context"),
@@ -623,6 +631,7 @@ class ParallelNestedWorkflowRunner:
                     "workflow_config": wf_cfg,
                     "ast_digest": digest,
                     "task_notes": self.task_notes.render_markdown(max_items=8),
+                    "cannbot_reference_audit": cannbot_reference_audit,
                 }
                 evidence_sha256 = _write_json_artifact(r_dir / "evidence_pack.json", evidence_payload)
                 evidence_ref: Dict[str, Any] = {"path": "evidence_pack.json", "sha256": evidence_sha256}
@@ -661,6 +670,7 @@ class ParallelNestedWorkflowRunner:
                     "profile_evidence_ready": bool(snap.get("profile_evidence_ready")),
                     "runtime_context":snap.get("runtime_context"),
                     "workload_observation":snap.get("workload_observation"),
+                    "cannbot_references": cannbot_references,
                     "profiler_verified_python_hotpaths": snap.get("profiler_verified_python_hotpaths"),
                     "valid_launch_flags_schema": acl_info.get("valid_launch_flags_schema"),
                     "seed_files": seed_files,
