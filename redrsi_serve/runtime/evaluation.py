@@ -704,6 +704,7 @@ class EngineEvaluationMixin:
         inputs: List[List[int]],
         concurrency: int,
         max_tokens_override: Optional[int] = None,
+        deadline_sec: Optional[float] = None,
     ) -> Dict[str, float]:
         self._flush_cache()
         out_len = int(max_tokens_override or self.speed_output_len)
@@ -714,7 +715,7 @@ class EngineEvaluationMixin:
         ignore_eos = bool(getattr(self, "ignore_eos", True))
         rows,dt,client_info=asyncio.run(run_requests(
             inputs,concurrency,out_len,self.port,self.engine_kind,model_id,timeout=req_timeout,
-            stream=True, ignore_eos=ignore_eos))
+            stream=True, ignore_eos=ignore_eos, deadline_sec=deadline_sec))
         finished_ts=time.time()
         tot_out = sum(r[0] for r in rows)
         tot_in = sum(len(x[0]) if (isinstance(x, tuple) and len(x) == 2) else len(x) for x in inputs)
@@ -801,7 +802,7 @@ class EngineEvaluationMixin:
             max_tokens_override=min(48, self.speed_output_len),
         )
 
-    def _run_speed_once(self) -> Dict[str, float]:
+    def _run_speed_once(self, *, deadline_sec: Optional[float] = None) -> Dict[str, float]:
         if getattr(self, "agent_session_suite", None) is not None:
             self._flush_cache()
             result = self.agent_session_suite.run_full_suite(port=self.port, model_id=self._served_model_id())
@@ -821,7 +822,9 @@ class EngineEvaluationMixin:
             self.latest_full_workload_observation = result.get("worker_observation")
             self.latest_agent_session_breakdown = dict(result)
             return result
-        result=self._run_speed_subset(self.golden_speed_inputs, concurrency=self.speed_concurrency)
+        result = self._run_speed_subset(
+            self.golden_speed_inputs, concurrency=self.speed_concurrency, deadline_sec=deadline_sec
+        )
         self.latest_full_workload_observation=result.get('worker_observation')
         return result
 

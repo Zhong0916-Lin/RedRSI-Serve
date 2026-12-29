@@ -44,6 +44,7 @@ from redrsi_serve.run_spec import (
     operating_point_declaration,
     spec_budget,
     spec_gates,
+    validate_run_spec,
     workload_from_spec,
 )
 from redrsi_serve.workflow_evolution import WorkflowAndFleetEvolver
@@ -164,6 +165,22 @@ def _finalize_stage_report(board: SharedOptimizationBoard, run_spec: Dict[str, A
     board.set_stage_report(report)
 
 
+def _benchmark_spec(args: argparse.Namespace, path: str) -> Optional[Dict[str, Any]]:
+    """Fold CLI switches into the frozen RunSpec before launch and resume checks."""
+    spec = load_run_spec(path) if path else None
+    overrides = {k: getattr(args, k) for k in ("adaptive_repeats", "benchmark_timeout_factor")
+                 if getattr(args, k, None) is not None}
+    if overrides:
+        if spec is None:
+            raise RunSpecError("benchmark policy requires --run-spec")
+        spec["gates"] = {**(spec.get("gates") or {}), **overrides}
+        validate_run_spec(spec)
+    gates = (spec or {}).get("gates") or {}
+    if (gates.get("adaptive_repeats") or gates.get("benchmark_timeout_factor")) and getattr(args, "agent_session_spec", ""):
+        raise RunSpecError("benchmark policy requires the closed-loop request collector")
+    return spec
+
+
 def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) -> int:
     enable_child_subreaper()
     repo_root = pathlib.Path(__file__).resolve().parents[1]
@@ -173,12 +190,11 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
     model_path = pathlib.Path(args.model).resolve()
     if not model_path.exists():
         raise FileNotFoundError(f"Model path does not exist: {model_path}")
-    run_spec: Optional[Dict[str, Any]] = None
     spec_path = getattr(args, "run_spec", "")
     if not spec_path and args.resume_dir and (run_dir / "run_spec.json").is_file():
         spec_path = str(run_dir / "run_spec.json")
-    if spec_path:
-        run_spec = load_run_spec(spec_path)
+    run_spec = _benchmark_spec(args, spec_path)
+    if run_spec is not None:
         _apply_run_spec_to_args(args, run_spec)
 
     resuming = bool(args.resume_dir)
@@ -416,7 +432,7 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
             print(
                 f"[RedRSI-Serve] OperatingPoint locked: width={width} C={op.get('client_concurrency')} "
                 f"g={op.get('g')}% eps={op.get('eps')}% drift_threshold={op.get('drift_threshold')}% "
-                f"n_repeats={op.get('n_repeats')} "
+                f"n_repeats={'adaptive(1-3)' if op.get('adaptive_repeats') else op.get('n_repeats')} "
                 f"baseline_ttft={op.get('baseline_p50_ttft_ms')}ms drain_target={op.get('drain_target_ms')}ms",
                 flush=True,
             )
@@ -580,16 +596,16 @@ def _make_initial_board_snapshot(args: argparse.Namespace) -> Dict[str, Any]:
     }
     if getattr(args, "run_spec", ""):
         try:
-            spec = load_run_spec(args.run_spec)
+            spec = _benchmark_spec(args, args.run_spec)
             snap.update(run_spec=spec, slo=spec.get("slo"), gates=spec.get("gates"))
         except Exception:
             pass
     return snap
 
 def cmd_start(args: argparse.Namespace) -> int:
-    if getattr(args, "run_spec", ""):
-        # Fail fast in the foreground before spawning a detached daemon on a malformed contract.
-        load_run_spec(args.run_spec)
+    # Fail fast before spawning a detached daemon on a malformed contract.
+    if getattr(args, "run_spec", "") or not args.resume_dir:
+        _benchmark_spec(args, getattr(args, "run_spec", ""))
     ts = time.strftime("%Y%m%d-%H%M%S")
     base_runs = pathlib.Path(args.runs_root)
     if args.resume_dir:
@@ -850,6 +866,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--ssh-port", type=int, default=2345, help="SSH port for peer nodes")
     p_start.add_argument("--launch-cmd", default="", help="Optional custom launch command")
     p_start.add_argument("--launch-json", default="", help="Optional JSON dict of initial deployment overrides")
+    p_start.add_argument("--benchmark-timeout-factor", type=float, nargs="?", const=1.5,
+                         help="RunSpec only: cancel a full candidate window at this multiple of best validated time (default when set: 1.5)")
+    p_start.add_argument("--adaptive-repeats", action="store_true", default=None,
+                         help="RunSpec only: decide after 1-3 windows using baseline noise and agreement")
     p_start.add_argument("--run-spec", default="", help="Frozen 红藤 RunSpec JSON (SLO/workload/operating point/gates/budget); freezes the working point")
     p_start.add_argument("--runs-root", default="./runs", help="Parent directory for run artifacts (default: ./runs)")
     p_start.add_argument("--run-dir", default="", help="Explicit run directory path (default: ./runs/redrsi-<timestamp>)")

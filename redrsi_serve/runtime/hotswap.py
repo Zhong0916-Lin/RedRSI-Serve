@@ -29,7 +29,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from redrsi_serve.agent_session_bench import MultiTurnAgentSessionSuite
-from redrsi_serve.async_benchmark import run_requests
+from redrsi_serve.async_benchmark import BenchmarkDeadlineExceeded, _input_digests, run_requests
 from redrsi_serve.board import (
     CudaExtensionSpec,
     PatchRequest,
@@ -295,6 +295,8 @@ class EngineHotSwapMixin:
         telemetry["resolved_eval_tier"] = getattr(req, "resolved_eval_tier", "") or ""
         telemetry["phases_sec"] = {k: round(v, 4) for k, v in self._phase_times.items()}
         telemetry["measurement_scope"] = "full_workload" if result.get("after_ms") is not None else "screening_only"
+        if telemetry.get("benchmark_timeout"):
+            telemetry["measurement_scope"] = "incomplete_full_workload"
         telemetry["recovery_required"] = bool(self._server_dirty)
         return result
 
@@ -750,16 +752,40 @@ class EngineHotSwapMixin:
             op = getattr(self, "operating_point", None)
             use_wm = isinstance(op, dict) and isinstance(op.get("effective_slo"), dict)
 
-            def _measure_block():
-                try:
-                    n_repeat = max(1, min(3, int(op.get("n_repeats") or 1))) if use_wm else 1
-                except Exception:
-                    n_repeat = 1
-                windows = [self._run_speed_once() for _ in range(n_repeat)]
-                if n_repeat == 1:
-                    return dict(windows[0]), windows
-                from redrsi_serve.run_spec import combine_repeat_measurements
-                return combine_repeat_measurements(windows), windows
+            adaptive = use_wm and op.get("adaptive_repeats", False)
+            factor = op.get("benchmark_timeout_factor") if use_wm else None
+            speed_args = {}
+            if factor or adaptive:
+                # Refuse to borrow timing evidence from an unmatched workload.
+                from redrsi_serve.run_spec import benchmark_matches
+                if not benchmark_matches(op, self.speed_concurrency, self.golden_speed_inputs,
+                                         _input_digests(self.golden_speed_inputs)[0], self.speed_output_len):
+                    _rollback_all(mark_server_dirty=needs_structural_restart)
+                    return dict(accepted=False, apply_mode=apply_mode, trial_status="INVALID",
+                                decision="INVALID", reject_reason="Benchmark differs from frozen inputs or concurrency",
+                                gpu_eval_sec=round(time.monotonic() - t0, 2))
+                if factor:
+                    speed_args["deadline_sec"] = op["best_validated_ms"] * factor / 1000
+
+            def _measure_block(phase):
+                from redrsi_serve.run_spec import adaptive_verdict, combine_repeat_measurements
+                n_repeat = max(1, min(3, int(op.get("n_repeats") or 1))) if use_wm else 1
+                windows = []
+                verdict = None
+                for index in range(3 if adaptive else n_repeat):
+                    try:
+                        windows.append(self._run_speed_once(**speed_args))
+                    except BenchmarkDeadlineExceeded as exc:
+                        exc.phase = phase
+                        exc.window = index + 1
+                        exc.previous_drains_ms = [w.get("latency_ms") for w in windows]
+                        raise
+                    if adaptive:
+                        verdict = adaptive_verdict(windows, op)
+                        if verdict is not None:
+                            break
+                summary = combine_repeat_measurements(windows) if use_wm else dict(windows[0])
+                return summary, windows, verdict
 
             def _scalar_measurement_fields(measurement):
                 return {
@@ -836,7 +862,7 @@ class EngineHotSwapMixin:
                     accept_out["decision"] = tel["decision"]
                 return accept_out
 
-            s1, s1_windows = _measure_block()
+            s1, s1_windows, first = _measure_block("primary")
             tel = _gather_eval_telemetry(s1)
             if s1.get("window_drains_ms"):
                 tel["window_drains_ms"] = list(s1.get("window_drains_ms") or [])
@@ -878,6 +904,9 @@ class EngineHotSwapMixin:
                                     "e2e_p95_ms"):
                             measurement[key] = None
                     record = _make_trial_record(measurement, status, label, reason, phase=phase)
+                    if adaptive:
+                        record["n_repeats"] = len(s1_windows)
+                        record["stopping_rule"] = outcome.get("stopping_rule", "guard")
                     for key in ("evidence_valid", "service_failure", "reason_code", "failed_window", "window_evidence"):
                         if key in outcome:
                             record[key] = outcome[key]
@@ -925,13 +954,14 @@ class EngineHotSwapMixin:
                         "eval_telemetry": tel,
                     }
 
-                first = evaluate_window_block(s1_windows, op)
+                if not adaptive:
+                    first = evaluate_window_block(s1_windows, op)
                 tel["watermark"] = first
                 tel["primary_windows"] = [_scalar_measurement_fields(w) for w in s1_windows]
-                if first.get("boundary_retry"):
+                if not adaptive and first.get("boundary_retry"):
                     # A borderline first observation can earn a fresh screen, never an adoption.
                     self._eval_phase("boundary_retry")
-                    retry, retry_windows = _measure_block()
+                    retry, retry_windows, _ = _measure_block("boundary_retry")
                     retry_result = evaluate_window_block(retry_windows, op)
                     tel["boundary_retry"] = retry_result
                     tel["boundary_windows"] = [_scalar_measurement_fields(w) for w in retry_windows]
@@ -942,24 +972,30 @@ class EngineHotSwapMixin:
                 elif not first["qualified"]:
                     return finish_without_promotion(s1, first["decision"], first["reason"], "primary", outcome=first)
 
-                self._eval_phase("independent_confirmation")
-                s2, s2_windows = _measure_block()
-                confirm = evaluate_window_block(s2_windows, op)
-                tel["confirmation"] = confirm
-                tel["confirmation_windows"] = [_scalar_measurement_fields(w) for w in s2_windows]
-                if not confirm["qualified"]:
-                    return finish_without_promotion(
-                        s2, confirm["decision"], "Independent confirmation: " + confirm["reason"],
-                        "confirmation", outcome=confirm)
+                if adaptive:
+                    # The sequential decision replaces a second fixed block.
+                    s2, confirm = s1, first
+                else:
+                    self._eval_phase("independent_confirmation")
+                    s2, s2_windows, _ = _measure_block("confirmation")
+                    confirm = evaluate_window_block(s2_windows, op)
+                    tel["confirmation"] = confirm
+                    tel["confirmation_windows"] = [_scalar_measurement_fields(w) for w in s2_windows]
+                    if not confirm["qualified"]:
+                        return finish_without_promotion(
+                            s2, confirm["decision"], "Independent confirmation: " + confirm["reason"],
+                            "confirmation", outcome=confirm)
 
                 tel["change_digest"] = req.normalized_fingerprint()
                 tel["champion_measurement"] = _scalar_measurement_fields(s2)
 
                 tel.update(trial_status="MEASURED", decision="ADOPT")
                 tel["trial_record"] = _make_trial_record(
-                    s2, "MEASURED", "ADOPT", confirm["reason"], phase="confirmation"
+                    s2, "MEASURED", "ADOPT", confirm["reason"], phase="adaptive" if adaptive else "confirmation"
                 )
-                tel["trial_record"].update(confirmed=True, feasible=True)
+                tel["trial_record"].update(confirmed=not adaptive or len(s1_windows) > 1, feasible=True)
+                if adaptive:
+                    tel["trial_record"]["stopping_rule"] = first["stopping_rule"]
                 result = _commit_candidate(s2["latency_ms"], s2["output_tok_s"])
                 tel["trial_record"]["git_commit"] = result["git_commit"]
                 return result
@@ -988,6 +1024,24 @@ class EngineHotSwapMixin:
                 "eval_telemetry": tel,
             }
 
+        except BenchmarkDeadlineExceeded as exc:
+            # The client drained/cancelled all its tasks. Do not reuse potentially
+            # stalled workers or wait for a hot rollback on their control channel.
+            self._server_dirty = True
+            _rollback_all(mark_server_dirty=True)
+            detail = dict(limit_sec=exc.limit, elapsed_sec=exc.elapsed,
+                          completed=exc.completed, requests=exc.total,
+                          best_ms=op["best_validated_ms"], factor=factor,
+                          phase=exc.phase, window=exc.window,
+                          previous_drains_ms=exc.previous_drains_ms)
+            record = _make_trial_record(
+                {"requests": exc.total, "n_repeats": exc.window, "input_order_digest": op["input_order_digest"]},
+                "TIMEOUT", "REJECT", str(exc), phase=exc.phase)
+            record.update(feasible=False, evidence_valid=False, benchmark_timeout=detail)
+            return dict(accepted=False, trial_status="TIMEOUT", decision="REJECT",
+                        apply_mode=apply_mode, unit_test_passed=True, byte_exact_passed=True,
+                        gpu_eval_sec=round(time.monotonic() - t0, 2), reject_reason=str(exc),
+                        eval_telemetry={"benchmark_timeout": detail, "trial_record": record})
         except Exception as exc:
             server_alive = False
             if not needs_structural_restart:

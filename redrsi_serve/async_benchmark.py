@@ -480,6 +480,18 @@ def summarize_request_samples(samples: Sequence[Dict[str, Any]]) -> Dict[str, An
     }
 
 
+class BenchmarkDeadlineExceeded(Exception):
+    """A controller budget expired. This is distinct from an HTTP timeout."""
+
+    def __init__(self, limit: float, elapsed: float, completed: int, total: int):
+        self.limit = limit
+        self.elapsed = elapsed
+        self.completed = completed
+        self.total = total
+        super().__init__(f"Benchmark deadline {limit:.3f}s exceeded at {elapsed:.3f}s "
+                         f"({completed}/{total} completed). No score. Check stalls and throughput before retry.")
+
+
 async def run_requests(
     inputs: Sequence[Any],
     concurrency: int,
@@ -492,6 +504,7 @@ async def run_requests(
     *,
     stream: bool = True,
     ignore_eos: bool = True,
+    deadline_sec: Optional[float] = None,
 ) -> Tuple[List[Tuple[int, float, bool]], float, Dict[str, Any]]:
     """Dispatch deterministic fixed-length generation requests under bounded concurrency.
 
@@ -514,6 +527,8 @@ async def run_requests(
             prompt_ids, req_out_len = item, output_len
 
         async with semaphore:
+            if deadline_sec is not None and time.perf_counter() - started_batch >= deadline_sec:
+                raise asyncio.TimeoutError
             active += 1
             peak = max(peak, active)
             started = time.perf_counter()
@@ -595,9 +610,27 @@ async def run_requests(
             finally:
                 active -= 1
 
-    started = time.perf_counter()
-    rows = await asyncio.gather(*(send_one(i, item) for i, item in enumerate(inputs)))
-    elapsed = max(0.001, time.perf_counter() - started)
+    started_batch = time.perf_counter()
+    if deadline_sec is None:
+        rows = await asyncio.gather(*(send_one(i, item) for i, item in enumerate(inputs)))
+    else:
+        tasks = [asyncio.create_task(send_one(i, item)) for i, item in enumerate(inputs)]
+        try:
+            remaining = deadline_sec - (time.perf_counter() - started_batch)
+            rows = await asyncio.wait_for(asyncio.gather(*tasks), timeout=remaining)
+        except asyncio.TimeoutError:
+            # A semaphore waiter can observe expiry before the event-loop timer.
+            # Cancel and join *all* siblings before returning control to rollback.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise BenchmarkDeadlineExceeded(
+                deadline_sec, time.perf_counter() - started_batch, len(request_samples), len(inputs)
+            ) from None
+    elapsed = time.perf_counter() - started_batch
+    if deadline_sec is not None and elapsed > deadline_sec:
+        raise BenchmarkDeadlineExceeded(deadline_sec, elapsed, len(request_samples), len(inputs))
+    elapsed = max(0.001, elapsed)
     samples = [request_samples[i] for i in range(len(inputs)) if i in request_samples]
     summary = summarize_request_samples(samples)
     telemetry = {

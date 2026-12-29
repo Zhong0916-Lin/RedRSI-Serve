@@ -1149,7 +1149,10 @@ class ParallelNestedWorkflowRunner:
                 return
             tel_str = json.dumps(rec.eval_telemetry, ensure_ascii=False) if rec.eval_telemetry else "{}"
             fleet_str = f" | Fleet autoscaling: {fleet_notes}" if fleet_notes else ""
-            is_transient_rej = (not rec.accepted) and any(
+            # Policy deadlines are reproducible budget outcomes even if their
+            # underlying cause is unknown. Preserve them in notes and the KB.
+            budget_expired = bool((rec.eval_telemetry or {}).get("benchmark_timeout"))
+            is_transient_rej = not budget_expired and (not rec.accepted) and any(
                 t in rec.reject_reason
                 for t in ("Cold-restart rate gate", "Connection refused", "timed out", "unrecognized arguments: ----")
             )
@@ -1190,7 +1193,7 @@ class ParallelNestedWorkflowRunner:
                     self.consecutive_gpu_non_adopt += 1
                     self.task_notes.record_round_outcome(
                         round_num=rec.seq_id,
-                        outcome_class="CANDIDATE_REJECTED",
+                        outcome_class="BENCHMARK_TIMEOUT" if budget_expired else "CANDIDATE_REJECTED",
                         hypothesis=f"[{self.role}] `{rec.target_scope}`: {rec.hypothesis}",
                         result_summary=f"{rec.reject_reason[:180]} | call_counts={(rec.eval_telemetry or {}).get('rebound_call_counts')}",
                     )
