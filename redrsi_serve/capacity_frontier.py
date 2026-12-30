@@ -75,6 +75,7 @@ def _candidate(
     watermark_feasible: bool,
     quality_passed: bool,
     reproducible: bool,
+    confirmed: bool = True,
     target_scope: str = "",
     role: str = "",
 ) -> Optional[Dict[str, Any]]:
@@ -100,12 +101,14 @@ def _candidate(
         "watermark_feasible": bool(watermark_feasible),
         "quality_passed": bool(quality_passed),
         "reproducible": bool(reproducible),
+        "confirmed": bool(confirmed),
     }
 
 
 def _reference_candidate(
     snapshot: Mapping[str, Any], effective_slo: Mapping[str, Any], *, candidate_id: str,
     decision: str, commit: str, all_feasible: Optional[bool],
+    confirmed: bool = True,
 ) -> Optional[Dict[str, Any]]:
     ratios = _ratios(snapshot, effective_slo)
     if ratios is None:
@@ -118,6 +121,7 @@ def _reference_candidate(
         drain_ms=snapshot.get("drain_ms"), p50_ttft_ms=snapshot.get("p50_ttft_ms"),
         avg_tpot_ms=snapshot.get("avg_tpot_ms"), ratios=ratios,
         watermark_feasible=feasible, quality_passed=True, reproducible=bool(ref),
+        confirmed=confirmed,
     )
 
 
@@ -161,6 +165,7 @@ def candidate_from_attempt(record: Any, effective_slo: Mapping[str, Any]) -> Opt
         watermark_feasible=True,
         quality_passed=True,
         reproducible=True,
+        confirmed=bool(trial.get("confirmed", True)),
         target_scope=str(_field(record, "target_scope") or ""),
         role=str(_field(record, "role") or ""),
     )
@@ -301,6 +306,7 @@ def build_capacity_frontier_from_board(board: Any, *, reserve_slots: int = 2) ->
         candidate_id="champion", decision="champion",
         commit=str(operating_point.get("champion_commit") or _field(board, "current_commit") or ""),
         all_feasible=operating_point.get("champion_all_feasible"),
+        confirmed=bool(operating_point.get("champion_confirmed", True)),
     )
     return build_capacity_frontier(
         entry=entry, champion=champion, candidates=candidates,

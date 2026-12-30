@@ -332,6 +332,7 @@ class SharedOptimizationBoard:
             "champion_snapshot": copy.deepcopy(champ),
             "champion_all_feasible": op.get("champion_all_feasible"),
             "champion_commit": op.get("champion_commit"),
+            "champion_confirmed": bool(op.get("champion_confirmed", True)),
             "explore_best": copy.deepcopy(op.get("explore_best")),
             "recent_reserves": [
                 {"scope": r.target_scope, "reason": r.reject_reason[:160],
@@ -646,12 +647,24 @@ class SharedOptimizationBoard:
             # ERROR is candidate-attributable and excluded from the no-adopt stopping count;
             # only a valid, complete, comparable no-improvement counts toward max_no_adopt.
             if resolved_status:
-                # New-design statuses: only a completed, valid, comparable MEASURED reject
-                # (including a valid candidate retained as exploration reserve) counts toward
-                # max_no_adopt.  Screening-only / ERROR / INVALID never do.
-                counts_no_gain = (
+                # New-design statuses: a completed, valid, comparable MEASURED no-gain
+                # (including an exploration reserve) or a matched TIMEOUT budget
+                # rejection counts toward max_no_adopt.  Screening-only / ERROR /
+                # INVALID / ISOLATE never do.
+                measured_no_gain = (
                     resolved_status.upper() == "MEASURED"
                     and resolved_decision.upper() in ("REJECT", "RESERVE")
+                )
+                # A matched full-window TIMEOUT is a policy rejection: it did
+                # not reproduce within the frozen time budget and is already
+                # recorded in the rejected ledger.  It is not an INVALID retry
+                # (no complete evidence to retry) or an instrument ERROR.
+                timeout_reject = (
+                    resolved_status.upper() == "TIMEOUT"
+                    and resolved_decision.upper() == "REJECT"
+                )
+                counts_no_gain = (
+                    (measured_no_gain or timeout_reject)
                     and apply_mode != "precheck_reject"
                     and not is_transient
                 )
@@ -670,10 +683,18 @@ class SharedOptimizationBoard:
                 self.consecutive_gpu_no_gain = 0
                 ag_info["accepts"] = int(ag_info.get("accepts") or 0) + 1
                 ag_info["consecutive_rejects"] = 0
-                # Champion follows every confirmed ADOPT (§4.4.7); keep the entry snapshot untouched.
+                # Champion follows every ADOPT (§4.4.7); preserve its evidence
+                # tier so a provisional adaptive result is not mistaken for a
+                # fully confirmed adoption. The entry snapshot stays untouched.
                 if self.operating_point is not None and isinstance(tel_dict.get("champion_measurement"), dict):
                     from redrsi_serve.run_spec import update_champion
-                    update_champion(self.operating_point, tel_dict["champion_measurement"], commit=git_commit)
+                    trial_record = tel_dict.get("trial_record") or {}
+                    update_champion(
+                        self.operating_point,
+                        tel_dict["champion_measurement"],
+                        commit=git_commit,
+                        confirmed=bool(trial_record.get("confirmed", True)),
+                    )
                     self._write_operating_point_unlocked()
             elif resolved_status == "ISOLATE":
                 # Hold this fingerprint for diagnosis without penalizing the expert,
@@ -942,6 +963,10 @@ class SharedOptimizationBoard:
                 "profile_evidence_ready": bool(
                     (self.profiler_report or {}).get("profile_basis") == "full_shape"
                     and not (self.profiler_report or {}).get("profile_error")
+                    and (self.profiler_report or {}).get("capture_status") != "no_device_events"
+                    and not (self.profiler_report or {}).get("profile_stop_error")
+                    and not (self.profiler_report or {}).get("profile_export_error")
+                    and not ((self.profiler_report or {}).get("stage_waterfall") or {}).get("profile_error")
                     and (self.profiler_report or {}).get("source_commit")
                     and str((self.profiler_report or {}).get("source_commit")) == self.current_commit
                 ),

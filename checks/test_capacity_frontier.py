@@ -113,6 +113,12 @@ class CapacityFrontierTests(unittest.TestCase):
         self.assertEqual(got["snapshot_ref"], "refs/orsi/explore/x")
         self.assertTrue(got["watermark_feasible"])
         self.assertEqual(got["candidate_id"], "trial-7")
+        self.assertTrue(got["confirmed"])
+        tentative = dict(trial, confirmed=False)
+        provisional = {"seq_id": 7, "git_commit": "abc123",
+                       "eval_telemetry": {"trial_record": tentative,
+                                          "capacity_ref": "refs/orsi/explore/x"}}
+        self.assertFalse(candidate_from_attempt(provisional, WATERMARK)["confirmed"])
 
         for change in ({"status": "SCREENING"}, {"feasible": False}, {"evidence_valid": False},
                        {"quality_result": {"accuracy_ok": False}}):

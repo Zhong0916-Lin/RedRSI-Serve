@@ -477,7 +477,8 @@ class ParallelNestedWorkflowRunner:
             premounted_hot_sources = inspect_source_spans(self.engine_dir, premount_targets[:3], max_total_chars=12000, max_per_item=4500)
 
             # Auto-trigger Stagnation Doctor (`self_heal.py`) if >=4 consecutive GPU non-adopts!
-            if self.consecutive_gpu_non_adopt >= 4:
+            if (self.consecutive_gpu_non_adopt >= 4
+                    and (self.board.run_spec is None or snap.get("profile_evidence_ready") is True)):
                 self.board.update_agent_status(
                     self.agent_id, self.role, "1/6_doctor", f"Stagnation Doctor ({self.consecutive_gpu_non_adopt} streak)"
                 )

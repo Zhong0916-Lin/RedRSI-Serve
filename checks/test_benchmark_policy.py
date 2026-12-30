@@ -1,4 +1,5 @@
 """CPU-only tests using the same synthetic request evidence as the RunSpec gates."""
+import argparse
 import asyncio
 import json
 import sys
@@ -10,8 +11,8 @@ from unittest.mock import patch
 from checks import test_hongteng_gates as fixtures
 from redrsi_serve.async_benchmark import BenchmarkDeadlineExceeded, run_requests
 from redrsi_serve.run_spec import (
-    RunSpecError, adaptive_verdict, build_operating_point, refresh_champion_from_retest,
-    update_champion, validate_run_spec,
+    RunSpecError, adaptive_verdict, build_operating_point, build_stage_report,
+    refresh_champion_from_retest, update_champion, validate_run_spec,
 )
 
 
@@ -69,6 +70,25 @@ class PolicyTests(unittest.TestCase):
             build_operating_point(dict(fixtures.SPEC, gates={"adaptive_repeats": True}),
                                   serving_width=16, baseline_measurement=fixtures.window(300))
 
+    def test_run_spec_budget_and_profile_mode_are_frozen(self):
+        from redrsi_serve.run import _apply_run_spec_to_args
+        spec = json.loads(json.dumps(fixtures.SPEC))
+        spec["budget"] = {"wall_minutes": 45, "max_no_adopt": 9, "max_invalid_retries": 2}
+        args = argparse.Namespace(
+            speed_concurrency=2, speed_requests=10, speed_input_len=3,
+            speed_output_len=2048, workload_mode="online", max_minutes=10,
+            max_no_gain=0, profile_mode="full_shape",
+        )
+        with self.assertRaisesRegex(RunSpecError, "authoritative"):
+            _apply_run_spec_to_args(args, spec)
+        args.max_minutes = 45
+        args.max_no_gain = 0
+        _apply_run_spec_to_args(args, spec)
+        self.assertEqual((args.max_minutes, args.max_no_gain), (45, 9))
+        args.profile_mode = "fast"
+        with self.assertRaisesRegex(RunSpecError, "profile-mode full_shape"):
+            _apply_run_spec_to_args(args, spec)
+
     def test_equality_and_votes(self):
         op = point(adaptive_repeats=True)
         op["noise_band_pct"] = abs(fixtures.drain_of(300) / fixtures.drain_of(324) - 1) * 100
@@ -120,6 +140,22 @@ class TransactionTests(unittest.TestCase):
         self.assertTrue(out["accepted"])
         self.assertEqual(self.tx.engine._run_speed_once.call_count, 1)
         self.assertFalse(out["eval_telemetry"]["trial_record"]["confirmed"])
+        board = self.tx.record(out)
+        self.assertFalse(board.operating_point["champion_confirmed"])
+        self.assertFalse(board.operating_point_summary()["champion_confirmed"])
+        report = build_stage_report(
+            spec=fixtures.SPEC, operating_point=board.operating_point, board_summary={},
+        )
+        self.assertFalse(report["champion_confirmed"])
+
+    def test_adaptive_boundary_still_gets_one_fresh_screen(self):
+        t = self.tx
+        out = t.trial(fixtures.window(330, 12.15), fixtures.window(330))
+        self.assertTrue(out["accepted"])
+        self.assertEqual(out["decision"], "ADOPT")
+        self.assertTrue(out["eval_telemetry"]["watermark"].get("boundary_retry"))
+        self.assertTrue(out["eval_telemetry"].get("boundary_retry"))
+        self.assertEqual(t.engine._run_speed_once.call_count, 2)
 
     def test_two_losses_stop_before_third(self):
         out = self.tx.trial(fixtures.window(298), fixtures.window(290))
@@ -149,6 +185,12 @@ class TransactionTests(unittest.TestCase):
         record = json.loads((board.run_dir / "trial_records.jsonl").read_text())
         self.assertIsNone(record["drain_ms"])
         self.assertFalse(record["feasible"])
+        self.assertEqual(board.consecutive_gpu_no_gain, 1)
+        report = build_stage_report(
+            spec=fixtures.SPEC, operating_point=board.operating_point,
+            board_summary={"timeout_count": 1},
+        )
+        self.assertEqual(report["timeout_count"], 1)
 
     def test_deadline_only_keeps_independent_confirmation(self):
         t = self.tx
