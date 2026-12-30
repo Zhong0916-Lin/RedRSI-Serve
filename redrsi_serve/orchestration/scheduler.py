@@ -357,6 +357,7 @@ class CentralGPUScheduler:
             op = dict(op)  # Publish the new snapshot under the Board lock.
             refresh_champion_from_retest(op, median_window)
             op["last_drift_retest_ts"] = record["ts"]
+            op["champion_confirmed"] = True
             op["champion_watermark_after_retest"] = snapshot_from_measurement(median_window)
             record.update(verdict="calibrated", reason="median of three full windows refreshed champion metrics")
             self.board.set_operating_point(op)
@@ -1076,4 +1077,3 @@ class CentralGPUScheduler:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
         except Exception:
             pass
-

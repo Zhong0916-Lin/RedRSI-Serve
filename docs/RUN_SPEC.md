@@ -41,10 +41,30 @@ measurement. The default is 25 and zero is valid. This never relaxes a latency l
 
 Use native `latency_ms` for the whole window. The report calls this value `drain_ms`.
 Reject inconsistent aliases as invalid evidence. For repeated windows, compare median
-drain and check both latency limits in every window. The first feasible revision
-requires independent confirmation. Subsequent candidates must also beat the current
-calibrated reference by the gain threshold in both blocks. A borderline first block
-can receive one new screen before a separate confirmation. No confirmation is retried.
+drain and check both latency limits in every window. By default, the first feasible
+revision requires independent confirmation. Subsequent candidates must also beat the
+current calibrated reference by the gain threshold in both blocks. A borderline first
+block can receive one new screen before a separate confirmation. No confirmation is
+retried.
+
+For long RunSpec trials, two optional gates change that measurement policy:
+
+- `gates.benchmark_timeout_factor` cancels one full candidate window at that multiple
+  of the best validated drain. Each window gets its own deadline, the result is
+  `TIMEOUT / REJECT`, and a partial response has no performance score. A timeout is a
+  policy rejection: it counts once toward the no-gain budget and records the budget
+  failure in experience, but is neither an INVALID retry nor an ERROR.
+- `gates.adaptive_repeats` measures one to three windows using the baseline's observed
+  noise band and vote agreement; `gates.adaptive_min_gain_pct` supplies its vote
+  threshold (default 0). A single-window adoption sets `confirmed=false`; downstream
+  readers must read `champion_confirmed` rather than assume every ADOPT was confirmed.
+  A borderline first block still earns one fresh screen. See
+  [`benchmark_policy.md`](benchmark_policy.md) for the full rule.
+
+When a RunSpec supplies `budget.wall_minutes` or `budget.max_no_adopt`, those values
+are authoritative: conflicting CLI values are rejected and `search_protocol.json`
+cannot extend the frozen wall budget. RunSpec campaigns require
+`--profile-mode full_shape`; `fast` is pretriage only.
 
 A small positive gain or promising near miss can be a `RESERVE`. Restore the live
 version and retain the exploration reference when available. Count the completed
@@ -54,7 +74,8 @@ trial once against the stage budget without a negative expert outcome.
 
 `stage_report.json` records the current commit, fixed operating point, workload,
 measured performance, latency margins, counters, drift and stop reason. Read
-`internal_feasible` together with `promotion_blocked` and `accepted_count`.
+`internal_feasible` together with `promotion_blocked`, `accepted_count`, and
+`champion_confirmed`.
 A feasible baseline can have zero adoptions. External acceptance and next-stage
 configuration belong to the outer workflow.
 

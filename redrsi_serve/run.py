@@ -67,6 +67,11 @@ def _apply_run_spec_to_args(args: argparse.Namespace, spec: Dict[str, Any]) -> N
     """The frozen RunSpec owns workload + operating point + budget for this stage."""
     op = operating_point_declaration(spec)
     workload = workload_from_spec(spec)
+    if str(getattr(args, "profile_mode", "full_shape") or "full_shape") != "full_shape":
+        raise RunSpecError(
+            "RunSpec campaigns require --profile-mode full_shape; "
+            "fast is a diagnostic pulse and cannot satisfy the RunSpec evidence gate"
+        )
     if op.get("client_concurrency"):
         args.speed_concurrency = int(op["client_concurrency"])
     if op.get("requests"):
@@ -79,10 +84,22 @@ def _apply_run_spec_to_args(args: argparse.Namespace, spec: Dict[str, Any]) -> N
     if wm in ("online", "offline"):
         args.workload_mode = wm
     budget = spec_budget(spec)
-    if float(budget.get("wall_minutes") or 0) > 0 and float(getattr(args, "max_minutes", 0) or 0) <= 0:
-        args.max_minutes = float(budget["wall_minutes"])
-    if int(budget.get("max_no_adopt") or 0) > 0 and int(getattr(args, "max_no_gain", 0) or 0) <= 0:
-        args.max_no_gain = int(budget["max_no_adopt"])
+    if "budget" in spec:
+        # Once a RunSpec is present its budget is part of the frozen contract.
+        # CLI flags may fill a legacy run without a RunSpec, but must not
+        # silently replace or extend it here (or via the live search protocol).
+        for arg_name, key, convert in (
+            ("max_minutes", "wall_minutes", float),
+            ("max_no_gain", "max_no_adopt", int),
+        ):
+            declared = convert(budget.get(key) or 0)
+            supplied = convert(getattr(args, arg_name, 0) or 0)
+            if supplied and supplied != declared:
+                raise RunSpecError(
+                    f"RunSpec budget.{key}={declared} is authoritative; "
+                    f"do not also pass a conflicting --{arg_name.replace('_', '-')}={supplied}"
+                )
+            setattr(args, arg_name, declared)
 
 
 def _install_frozen_launch_keys(board: Any, run_spec: Optional[Dict[str, Any]]) -> None:
@@ -142,6 +159,7 @@ def _finalize_stage_report(board: SharedOptimizationBoard, run_spec: Dict[str, A
         "rejected_count": len(board.rejected_ledger),
         "invalid_count": len(board.invalid_ledger),
         "error_count": int(board.error_count),
+        "timeout_count": sum(1 for r in board.rejected_ledger if r.status == "TIMEOUT"),
         "wall_minutes": round(float(full.get("wall_sec") or 0.0) / 60.0, 2),
         "device_hours": round(float((full.get("gpu_lock") or {}).get("gpu_busy_total_s") or 0.0) / 3600.0, 4),
         "model_calls": sum(int(a.get("llm_calls") or 0) for a in (full.get("agents") or [])),
@@ -496,10 +514,11 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
                 print(f"[RedRSI-Serve] Stopping criterion met: {stop_why}", flush=True)
                 break
             if deadline and time.monotonic() >= deadline:
-                # Allow live online extension of `search_budget_minutes` via `search_protocol.json` without restarting!
+                # Legacy runs may extend their local search budget.  A RunSpec
+                # budget is frozen for the stage and must not be edited live.
                 try:
                     sp_fp = run_dir / "search_protocol.json"
-                    if sp_fp.is_file():
+                    if run_spec is None and sp_fp.is_file():
                         disk_budget = float(json.loads(sp_fp.read_text(encoding="utf-8")).get("search_budget_minutes") or 0.0)
                         if disk_budget > active_budget_min:
                             active_budget_min = disk_budget

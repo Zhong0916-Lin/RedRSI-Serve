@@ -157,6 +157,9 @@ class ProfileReadinessChecks(unittest.TestCase):
                     engine_dir=eng_dir, repo_root=repo_root,
                     task_notes=ThreadSafeTaskNotes(run_dir),
                 )
+                # Even a stale long losing streak must not bypass the profile
+                # evidence gate with an LLM-based stagnation diagnosis.
+                runner.consecutive_gpu_non_adopt = 4
                 runner.run_one_workflow_round(threading.Event())
 
                 self.assertEqual(llm.calls, [])
@@ -198,3 +201,26 @@ class ProfileReadinessChecks(unittest.TestCase):
                 self.assertEqual(scheduler._pending_profile["reason"], "test")
             finally:
                 scheduler.stop(wait=True)
+
+    def test_profile_readiness_rejects_incomplete_full_shape_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _, _, _, board = self._workflow_env(root)
+            base = {
+                "profile_basis": "full_shape", "source_commit": "base001",
+                "capture_status": "device_events_available",
+                "stage_waterfall": {"profile_basis": "full_shape"},
+            }
+            board.update_profiler_report(dict(base))
+            self.assertTrue(board.snapshot_for_agent("kernel_norm")["profile_evidence_ready"])
+
+            board.update_profiler_report(dict(base, capture_status="no_device_events"))
+            self.assertFalse(board.snapshot_for_agent("kernel_norm")["profile_evidence_ready"])
+
+            board.update_profiler_report(dict(
+                base, stage_waterfall={"profile_basis": "full_shape", "profile_error": "timed out"},
+            ))
+            self.assertFalse(board.snapshot_for_agent("kernel_norm")["profile_evidence_ready"])
+
+            board.update_profiler_report(dict(base, profile_stop_error="export incomplete"))
+            self.assertFalse(board.snapshot_for_agent("kernel_norm")["profile_evidence_ready"])

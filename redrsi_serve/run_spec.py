@@ -543,6 +543,7 @@ def build_operating_point(
         "champion_snapshot": champion_snapshot,
         "champion_viol": champion_viol,
         "champion_commit": champion_commit,
+        "champion_confirmed": True,
         "explore_best": None,
         "track_regression_cap_pct": spec_gates(spec)["track_regression_cap_pct"],
         "traffic_mode": traffic_mode or str((spec.get("workload") or {}).get("workload_mode") or ""),
@@ -600,10 +601,15 @@ def update_champion(
     measurement: Dict[str, Any],
     *,
     commit: str = "",
+    confirmed: bool = True,
 ) -> Dict[str, Any]:
-    """A confirmed ADOPT alone changes the serving revision."""
+    """Only an accepted ADOPT changes the serving revision; record its evidence tier."""
     refresh_champion_from_retest(op, measurement)
     op["champion_commit"] = commit or op.get("champion_commit") or ""
+    # Baseline and ordinary independently-confirmed adoptions are True.
+    # A single-window adaptive adoption is useful provisional evidence but
+    # must remain visible to downstream readers as unconfirmed.
+    op["champion_confirmed"] = bool(confirmed)
     return op
 
 
@@ -1069,6 +1075,7 @@ def build_stage_report(
         "stage_id": str(spec.get("stage_id") or operating_point.get("stage_id") or board_summary.get("run_id") or ""),
         "traffic_mode": "closed_loop",
         "champion_commit": operating_point.get("champion_commit"),
+        "champion_confirmed": bool(operating_point.get("champion_confirmed", True)),
         "internal_feasible": internal_feasible,
         "promotion_blocked": bool(board_summary.get("promotion_blocked")),
         "workload": workload_from_spec(spec),
@@ -1093,6 +1100,7 @@ def build_stage_report(
         "rejected_count": int(board_summary.get("rejected_count") or 0),
         "invalid_count": int(board_summary.get("invalid_count") or 0),
         "error_count": int(board_summary.get("error_count") or 0),
+        "timeout_count": int(board_summary.get("timeout_count") or 0),
         "reserve_count": int(board_summary.get("reserve_count") or 0),
         "device_hours": board_summary.get("device_hours"),
         "wall_minutes": board_summary.get("wall_minutes"),

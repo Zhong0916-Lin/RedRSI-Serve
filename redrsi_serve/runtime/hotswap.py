@@ -883,7 +883,7 @@ class EngineHotSwapMixin:
                 return failure
 
             if use_wm:
-                from redrsi_serve.run_spec import evaluate_window_block
+                from redrsi_serve.run_spec import adaptive_verdict, evaluate_window_block
 
                 def finish_without_promotion(measurement, label, reason, phase, sha="", *, outcome=None):
                     outcome = outcome or {}
@@ -958,17 +958,26 @@ class EngineHotSwapMixin:
                     first = evaluate_window_block(s1_windows, op)
                 tel["watermark"] = first
                 tel["primary_windows"] = [_scalar_measurement_fields(w) for w in s1_windows]
-                if not adaptive and first.get("boundary_retry"):
-                    # A borderline first observation can earn a fresh screen, never an adoption.
+                if first.get("boundary_retry"):
+                    # A borderline first observation can earn one fresh screen.
+                    # The non-adaptive path still needs its independent
+                    # confirmation after this; the adaptive path starts over
+                    # with this fresh evidence under its own rule.
                     self._eval_phase("boundary_retry")
                     retry, retry_windows, _ = _measure_block("boundary_retry")
-                    retry_result = evaluate_window_block(retry_windows, op)
+                    retry_result = (
+                        adaptive_verdict(retry_windows, op)
+                        if adaptive else evaluate_window_block(retry_windows, op)
+                    )
                     tel["boundary_retry"] = retry_result
                     tel["boundary_windows"] = [_scalar_measurement_fields(w) for w in retry_windows]
                     if not retry_result["qualified"]:
                         return finish_without_promotion(
                             retry, retry_result["decision"], retry_result["reason"], "boundary_retry",
                             outcome=retry_result)
+                    # Do not re-trigger boundary retry from the fresh screen and do
+                    # not fall through to a judgment of the replaced first screen.
+                    s1, s1_windows, first = retry, retry_windows, retry_result
                 elif not first["qualified"]:
                     return finish_without_promotion(s1, first["decision"], first["reason"], "primary", outcome=first)
 
