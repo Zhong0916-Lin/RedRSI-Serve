@@ -1,20 +1,32 @@
 # 候选压测超时与自适应复测
 
-这两个选项适用于使用 RunSpec 的原生闭环请求压测，默认均关闭。两者可以单独开启。多轮 Agent Session 使用另一种计时方式，不支持这两个选项。
+闭环评测使用 RunSpec 固定 SLO、工作负载、运行条件、探索退步上限及预算。压测策略独立保存，可在下次启动或恢复时调整。多轮 Agent Session 使用另一种计时方式，不支持候选超时和自适应复测。
 
-在现有启动命令中追加 `--benchmark-timeout-factor 1.5 --adaptive-repeats`，或在 RunSpec 的 `gates` 中加入以下字段。
+首次启动与恢复时都可以使用独立的 JSON 文件。以下示例开启 1.5 倍超时、4% 固定波动范围和 1% 收益门槛。
 
-```json
-{
-  "gates": {
-    "benchmark_timeout_factor": 1.5,
-    "adaptive_repeats": true,
-    "adaptive_min_gain_pct": 1.0
-  }
-}
+```bash
+./redrsi-serve start --model "$MODEL_PATH" --run-spec examples/run_spec.example.json \
+  --benchmark-policy examples/benchmark_policy.example.json
+./redrsi-serve start --model "$MODEL_PATH" --resume-dir runs/my-run \
+  --adaptive-repeats --noise-band-pct 4 --adaptive-min-gain-pct 1 --benchmark-timeout-factor 1.5
 ```
 
-这两个 CLI 开关在启动前合并进 `gates`，合并后的 RunSpec 保存在运行目录；进入运行后它只是合同的一部分。恢复时使用该目录的 `run_spec.json` 或提供与之完全一致的参数。变更策略需要新建阶段。`budget.wall_minutes` / `budget.max_no_adopt` 以 RunSpec 为准，不能再由 CLI 覆盖或在线延长。示例设置了 1% 的最低收益。如果只开启自适应复测，任意严格正收益算一票，持平算未胜。这里的收益门槛由 `adaptive_min_gain_pct` 控制，原有启动参数 `--min-gain-pct` 仍用于传统流程。
+### 策略如何生效
+
+- 显式命令行开关优先，其次是 `--benchmark-policy` JSON 文件。文件只需写要修改的字段。恢复时省略的设置继承自上次保存的策略。新实验默认关闭自适应复测和超时。
+- `--no-adaptive-repeats` 恢复常规复测并清除自适应投票门槛和波动范围。使用 `--no-benchmark-timeout` 关闭超时。策略文件中的 `"noise_band_pct": null` 恢复基线推导，`"benchmark_timeout_factor": null` 关闭超时。
+- 新建实验时可从旧版 RunSpec 1.3 的 `gates` 导入下表五项。续跑时以检查点为准。即使再次传入旧 `--run-spec`，也只核对冻结字段，忽略文件中的旧策略值。要调整策略，请使用 `--benchmark-policy` 或专用开关。无 RunSpec 的历史任务仍按原模式续跑。
+- `operating_point.json` 和 `search_protocol.json` 的 `benchmark_policy` 保存全部五项生效值，后续 `trial_records.jsonl` 也记录当次策略。变更只影响后续评测，保留历史成绩和冠军确认状态。
+
+| 可调整字段 | 默认值 | 作用 |
+| --- | --- | --- |
+| `adaptive_repeats` | `false` | 开启一至三轮自适应复测 |
+| `adaptive_min_gain_pct` | `0` | 自适应模式下的最低收益百分比 |
+| `noise_band_pct` | `null` | 开启自适应后从三次基线耗时推导并保存实际百分比，也可直接指定，如 4 表示 4% |
+| `benchmark_timeout_factor` | `null` | 默认关闭超时，启用后按最佳耗时的倍数设限 |
+| `drift_backstop_trials` | `100` | 定期漂移复测间隔，单位为试验次数 |
+
+`gain_multiplier` 和 `drift_floor_pct` 保留在冻结的 `RunSpec.gates` 中，默认值为 2 和 3。常规模式按 `g = max(gain_multiplier × cv_eff, drift_floor_pct)` 计算收益门槛。**开启自适应复测会把 `g` 改为 `adaptive_min_gain_pct`，同时切换确认流程**。单轮采纳标记为未确认。`eps` 和 `drift_threshold` 仍按冻结参数推导。关闭自适应后使用原基线和冻结参数恢复常规门槛。原有 `--min-gain-pct` 仅用于传统流程。
 
 ## 超时拒绝
 
@@ -26,7 +38,7 @@
 
 ## 自适应复测
 
-使用三次有效基线全量压测。设三次耗时中位数为 M，波动范围取三次 `abs(M / 耗时 - 1) × 100%` 的最大值。候选收益采用相同口径，将 M 换成当前最佳配置的参考耗时。波动范围决定是否追加测试，最低收益决定每次投票，两者独立。
+新开启自适应复测需要三次有效的基线全量压测记录。未指定固定波动范围时，设三次耗时中位数为 M，波动范围取三次 `abs(M / 耗时 - 1) × 100%` 的最大值。候选收益采用相同口径，将 M 换成当前最佳配置的参考耗时。波动范围决定是否追加测试，最低收益决定每次投票，两者独立。
 
 | 条件 | 动作 |
 | --- | --- |

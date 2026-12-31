@@ -746,6 +746,8 @@ class SharedOptimizationBoard:
             return
         try:
             row = dict(trial_record)
+            if self.operating_point and "benchmark_policy" in self.operating_point:
+                row["benchmark_policy"] = self.operating_point["benchmark_policy"]
             row.setdefault("seq_id", rec.seq_id)
             row.setdefault("trial_id", rec.trial_id or f"trial-{rec.seq_id}")
             row.setdefault("decision", rec.decision)

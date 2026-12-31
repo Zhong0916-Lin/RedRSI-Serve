@@ -47,15 +47,41 @@ current calibrated reference by the gain threshold in both blocks. A borderline 
 block can receive one new screen before a separate confirmation. No confirmation is
 retried.
 
-For long RunSpec trials, two optional gates change that measurement policy:
+### Benchmark policy
 
-- `gates.benchmark_timeout_factor` cancels one full candidate window at that multiple
+Use `--benchmark-policy examples/benchmark_policy.example.json` at start or resume.
+The controller keeps these options outside the frozen RunSpec. CLI switches take
+precedence over the policy file. Unspecified settings carry over from the
+checkpoint. New runs can import the five policy fields from legacy RunSpec
+1.3 gates. On resume, an explicit `--run-spec` only checks the frozen contract.
+Its legacy policy fields cannot override the saved policy. Use dedicated CLI
+flags or `--benchmark-policy` to change future trials. The operating point,
+search protocol and new trial records include all five effective values.
+
+`gates.gain_multiplier` (default 2) and `gates.drift_floor_pct` (default 3)
+stay frozen with the SLO, workload, operating conditions, exploration cap and
+budget. Enabling adaptive repeats replaces the conventional gain threshold
+`g = max(gain_multiplier * cv_eff, drift_floor_pct)` with `adaptive_min_gain_pct`
+and changes the confirmation path. The frozen inputs still determine `eps`
+and `drift_threshold`. Disabling adaptive repeats restores the conventional
+threshold from the original baseline. Past outcomes and champion confirmation
+are preserved.
+
+- `drift_backstop_trials` defaults to 100 and sets the drift retest cadence.
+- `adaptive_repeats` defaults to false. `benchmark_timeout_factor` and
+  `noise_band_pct` default to null. With adaptive repeats enabled the measured
+  or specified band is saved as a percentage.
+- `noise_band_pct` overrides the measured adaptive band. Set it to null to
+  derive the band from the three original baseline durations again.
+- `--no-benchmark-timeout` disables the deadline. `--no-adaptive-repeats`
+  restores conventional repeats and clears the adaptive threshold and band.
+- `benchmark_timeout_factor` cancels one full candidate window at that multiple
   of the best validated drain. Each window gets its own deadline, the result is
   `TIMEOUT / REJECT`, and a partial response has no performance score. A timeout is a
   policy rejection: it counts once toward the no-gain budget and records the budget
   failure in experience, but is neither an INVALID retry nor an ERROR.
-- `gates.adaptive_repeats` measures one to three windows using the baseline's observed
-  noise band and vote agreement; `gates.adaptive_min_gain_pct` supplies its vote
+- `adaptive_repeats` measures one to three windows using the baseline's observed
+  noise band and vote agreement; `adaptive_min_gain_pct` supplies its vote
   threshold (default 0). A single-window adoption sets `confirmed=false`; downstream
   readers must read `champion_confirmed` rather than assume every ADOPT was confirmed.
   A borderline first block still earns one fresh screen. See

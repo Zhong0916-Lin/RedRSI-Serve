@@ -43,7 +43,6 @@ DEFAULT_GATES: Dict[str, Any] = {
     "gain_multiplier": 2.0,
     "drift_floor_pct": 3.0,
     "track_regression_cap_pct": 25.0,
-    "drift_backstop_trials": 100,
 }
 
 DEFAULT_BUDGET: Dict[str, Any] = {
@@ -138,21 +137,15 @@ def validate_run_spec(spec: Any) -> Dict[str, Any]:
     if gates is not None:
         if not isinstance(gates, dict):
             raise RunSpecError("gates must be an object")
-        if "benchmark_timeout_factor" in gates:
-            _num(gates["benchmark_timeout_factor"], "gates.benchmark_timeout_factor", minimum=1.0)
-        if "adaptive_repeats" in gates and type(gates["adaptive_repeats"]) is not bool:
-            raise RunSpecError("gates.adaptive_repeats must be a boolean")
-        if "adaptive_min_gain_pct" in gates:
-            _num(gates["adaptive_min_gain_pct"], "gates.adaptive_min_gain_pct", minimum=0.0)
-            if not gates.get("adaptive_repeats"):
-                raise RunSpecError("adaptive_min_gain_pct requires adaptive_repeats")
+        # Accept historical RunSpec 1.3 files with embedded benchmark options.
+        from .benchmark_policy import split_spec, validate_policy
+        validate_policy(split_spec(spec)[1])
         if "gain_multiplier" in gates:
             _num(gates["gain_multiplier"], "gates.gain_multiplier", minimum=0.0, allow_zero=False)
-        for k in ("drift_floor_pct", "track_regression_cap_pct"):
-            if k in gates:
-                _num(gates[k], f"gates.{k}", minimum=0.0)
-        if "drift_backstop_trials" in gates:
-            _int(gates["drift_backstop_trials"], "gates.drift_backstop_trials", minimum=1)
+        if "drift_floor_pct" in gates:
+            _num(gates["drift_floor_pct"], "gates.drift_floor_pct", minimum=0.0)
+        if "track_regression_cap_pct" in gates:
+            _num(gates["track_regression_cap_pct"], "gates.track_regression_cap_pct", minimum=0.0)
 
     budget = spec.get("budget")
     if budget is not None:
@@ -319,11 +312,10 @@ def derive_noise_gates(
     n_requests: int,
     gates: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """The only source of g / drift_threshold / eps / n_repeats (§4.3)."""
-    gcfg = dict(DEFAULT_GATES)
-    gcfg.update(gates or {})
+    """Derive the fixed-repeat decision thresholds from the baseline (§4.3)."""
+    gcfg = {**DEFAULT_GATES, **(gates or {})}
     n = max(1, int(n_requests or 1))
-    multiplier = float(gcfg.get("gain_multiplier") or 2.0)
+    multiplier = float(gcfg["gain_multiplier"])
     drift_floor = float(gcfg["drift_floor_pct"])
     cv_req = float(cv_req_pct) if _is_number(cv_req_pct) else 0.0
     cv_run = float(cv_run_pct) if _is_number(cv_run_pct) else 0.0
@@ -468,6 +460,7 @@ def build_operating_point(
     *,
     serving_width: int,
     baseline_measurement: Dict[str, Any],
+    benchmark_policy: Optional[Dict[str, Any]] = None,
     baseline_request_latencies_ms: Optional[Sequence[Any]] = None,
     baseline_run_drains_ms: Optional[Sequence[Any]] = None,
     entry_snapshot: Optional[Dict[str, Any]] = None,
@@ -499,13 +492,6 @@ def build_operating_point(
 
     cv_req = coefficient_of_variation_pct(baseline_request_latencies_ms or [])
     cv_run = coefficient_of_variation_pct(baseline_run_drains_ms or [])
-    gates = derive_noise_gates(
-        cv_req_pct=cv_req,
-        cv_run_pct=cv_run,
-        n_requests=n_requests,
-        gates=spec.get("gates") or {},
-    )
-
     champion_snapshot = copy.deepcopy(snapshot)
     champion_snapshot["qps"] = baseline_qps
     champion_snapshot["qps_per_card"] = baseline_qps_per_card
@@ -533,13 +519,8 @@ def build_operating_point(
         "baseline_avg_tpot_ms": snapshot.get("avg_tpot_ms"),
         "baseline_qps_per_card": baseline_qps_per_card,
         "effective_slo": effective,
-        "cv_req": gates["cv_req"],
-        "cv_run": gates["cv_run"],
-        "cv_eff": gates["cv_eff"],
-        "g": gates["g"],
-        "drift_threshold": gates["drift_threshold"],
-        "eps": gates["eps"],
-        "n_repeats": gates["n_repeats"],
+        "cv_req": cv_req,
+        "cv_run": cv_run,
         "champion_snapshot": champion_snapshot,
         "champion_viol": champion_viol,
         "champion_commit": champion_commit,
@@ -562,19 +543,9 @@ def build_operating_point(
         op["baseline_windows"] = copy.deepcopy(windows)
         op["baseline_all_feasible"] = all(compute_watermark(w, effective)["feasible"] for w in windows)
         op["champion_all_feasible"] = op["baseline_all_feasible"]
-    policy = spec.get("gates") or {}
-    if "benchmark_timeout_factor" in policy:
-        op["benchmark_timeout_factor"] = policy["benchmark_timeout_factor"]
-        op["best_validated_ms"] = snapshot["drain_ms"]
-    if policy.get("adaptive_repeats"):
-        drains = baseline_run_drains_ms or [w.get("latency_ms") for w in windows or []]
-        if len(drains) != 3 or not all(_is_number(t) and t > 0 for t in drains):
-            raise RunSpecError("adaptive repeats require three valid baseline durations")
-        center = statistics.median(drains)
-        # Same sign and scale as candidate gain, measured against the median.
-        op["adaptive_repeats"] = True
-        op["noise_band_pct"] = max(abs(center / t - 1) for t in drains) * 100
-        op["g"] = policy.get("adaptive_min_gain_pct", 0.0)
+    from .benchmark_policy import apply_policy, split_spec
+    policy = benchmark_policy if benchmark_policy is not None else split_spec(spec)[1]
+    apply_policy(op, policy, frozen_gates=spec_gates(spec), drains=baseline_run_drains_ms)
     op.setdefault("champion_all_feasible", champion_wm["feasible"])
     return op
 
@@ -622,8 +593,9 @@ def refresh_champion_from_retest(op: Dict[str, Any], measurement: Dict[str, Any]
     wm = compute_watermark(snapshot, op["effective_slo"])
     if snapshot["drain_ms"] is None or not wm["feasible"]:
         raise RunSpecError("only validated, feasible measurements can refresh the champion")
-    if "benchmark_timeout_factor" in op:
-        op["best_validated_ms"] = min(op["best_validated_ms"], snapshot["drain_ms"])
+    # Keep the validated minimum even while the candidate deadline is off.
+    op["best_validated_ms"] = min(op.get("best_validated_ms") or op.get("baseline_ms") or snapshot["drain_ms"],
+                                  snapshot["drain_ms"])
     op["champion_snapshot"] = snapshot
     op["champion_viol"] = wm["viol"]
     op["champion_all_feasible"] = True
