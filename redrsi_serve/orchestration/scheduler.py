@@ -57,11 +57,16 @@ class CentralGPUScheduler:
         board: SharedOptimizationBoard,
         min_gain_pct: float = 0.35,
         evolver: Optional[Any] = None,
+        priority_mode: str = "off",
     ) -> None:
         self.engine = engine
         self.board = board
         self.min_gain_pct = min_gain_pct
         self.evolver = evolver
+        from redrsi_serve.candidate_priority import PRIORITY_MODES
+        if priority_mode not in PRIORITY_MODES:
+            raise ValueError(f"Unknown candidate priority mode: {priority_mode!r}")
+        self.priority_mode = priority_mode
         self.team_mgr_ref: Optional[Any] = None
         from redrsi_serve.launch_preflight import NativeLaunchPreflight
         self._native_preflight = NativeLaunchPreflight(engine, board)
@@ -135,6 +140,7 @@ class CentralGPUScheduler:
         active = bool(self._active_item is not None and not self._active_item.fut.done())
         idle_sec = now-self._idle_started if self._idle_started is not None else 0.0
         state = {'policy': 'observed service time with 60s aging; exclusive model validation',
+                 'candidate_priority_mode': self.priority_mode,
                  'ready': [{'req_id': x.req.req_id, 'agent_id': x.req.agent_id, 'kind': x.kind,
                             'class': self._cost_key(x), 'wait_sec': round(now-x.queued_at, 3),
                             'estimated_service_sec': round(self._estimated_seconds(x), 3)}
@@ -490,6 +496,39 @@ class CentralGPUScheduler:
                     ready_queue_depth=self._ready_q.qsize(),add_busy_s=time.monotonic()-started)
             future.set_result(result)
 
+    def _observe_priority_shadow(self, items, chosen: _QueuedItem, now: float) -> None:
+        """Record the design §4.4.9 shadow preference; never alter the choice."""
+        if self.priority_mode != "shadow":
+            return
+        try:
+            from redrsi_serve.candidate_priority import build_priority_record, rank_shadow_records
+            records = []
+            for item in items:
+                if item.kind == "operator_probe":
+                    continue
+                record = build_priority_record(item.req, self.board, self._estimated_seconds(item))
+                record.update(
+                    queue_seq=item.seq,
+                    wait_sec=round(max(0.0, now - item.queued_at), 3),
+                    eligible_for_shadow=bool(item.priority < 2 and now - item.queued_at < 60.0),
+                    actual_choice=bool(item is chosen),
+                )
+                records.append(record)
+            ranked = rank_shadow_records(records)
+            chosen_record = next((r for r in records if r.get("actual_choice")), None)
+            if chosen_record is not None:
+                chosen.priority_record = chosen_record
+            self._event(
+                "priority_shadow",
+                actual_choice_req_id=chosen.req.req_id,
+                shadow_preferred_req_id=(
+                    next((r["proposal_id"] for r in ranked), "")
+                ),
+                candidates=records,
+            )
+        except Exception as exc:  # shadow is observational and must fail open
+            self._event("priority_shadow_error", error=f"{type(exc).__name__}: {exc}")
+
     def _next_ready_item(self) -> _QueuedItem:
         items = [self._ready_q.get(timeout=1.0)]
         while True:
@@ -521,6 +560,7 @@ class CentralGPUScheduler:
             chosen = min(cold_items, key=lambda x: x.seq)
         else:
             chosen = min(items, key=lambda x: (self._estimated_seconds(x), x.seq))
+        self._observe_priority_shadow(items, chosen, now)
         for item in items:
             if item is not chosen:
                 self._ready_q.put(item)
@@ -876,6 +916,11 @@ class CentralGPUScheduler:
                     )
                     tel = res.setdefault("eval_telemetry", {})
                     tel.update(queue_wait_sec=round(queue_wait_sec, 3), cpu_precheck_sec=round(item.cpu_precheck_sec, 3))
+                    shadow_record = getattr(item, "priority_record", None)
+                    if isinstance(shadow_record, dict):
+                        tel["priority_record"] = shadow_record
+                        if isinstance(tel.get("trial_record"), dict):
+                            tel["trial_record"]["priority_record"] = shadow_record
                     if res.get("accepted") and res.get("probe_ms"):
                         self.board.best_probe_ms = float(res["probe_ms"])
                     measured_eval_s = float(res.get("gpu_eval_sec") or 0.0)
