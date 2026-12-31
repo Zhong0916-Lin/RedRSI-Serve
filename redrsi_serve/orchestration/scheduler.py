@@ -261,7 +261,7 @@ class CentralGPUScheduler:
         requested = self.board.consume_drift_retest_request()
         if requested:
             return requested
-        gates = self.board.run_spec.get("gates") or {}
+        gates = op.get("benchmark_policy", self.board.run_spec.get("gates") or {})
         backstop = int(gates.get("drift_backstop_trials") or 100)
         if backstop > 0 and int(getattr(self.board, "_drift_backstop_counter", 0)) >= backstop:
             return f"backstop:{backstop}_trials"

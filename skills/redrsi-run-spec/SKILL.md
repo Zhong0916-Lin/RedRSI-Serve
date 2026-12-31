@@ -117,10 +117,7 @@ Markdown 摘要（主要是 `target_scope` / prerequisite / mechanism / speedup�
     "expected_serving_width": 12
   },
   "gates": {
-    "gain_multiplier": 2.0,
-    "drift_floor_pct": 3.0,
-    "track_regression_cap_pct": 25.0,
-    "drift_backstop_trials": 100
+    "track_regression_cap_pct": 25.0
   },
   "budget": {
     "wall_minutes": 480,
@@ -129,6 +126,8 @@ Markdown 摘要（主要是 `target_scope` / prerequisite / mechanism / speedup�
   }
 }
 ```
+
+复测、波动和超时设置使用独立的 `--benchmark-policy` 文件或命令行开关，参见 `docs/benchmark_policy.md`。
 
 不要把示例数字当成事实；替换成本轮的实际值。展示给用户之前先校验：
 

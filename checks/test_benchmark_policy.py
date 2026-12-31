@@ -26,9 +26,9 @@ def point(**gates):
 
 
 class PolicyTests(unittest.TestCase):
-    @unittest.skipIf(sys.platform == "win32", "controller uses POSIX fcntl")
-    def test_cli_switches_freeze_in_spec(self):
-        from redrsi_serve.run import _benchmark_spec, _build_parser
+    def test_cli_switches_are_separate_from_spec(self):
+        from redrsi_serve.run import _build_parser
+        from redrsi_serve.benchmark_policy import resolve_start
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "spec.json"
             path.write_text(json.dumps(fixtures.SPEC))
@@ -36,11 +36,13 @@ class PolicyTests(unittest.TestCase):
                 "start", "--model", root, "--run-spec", str(path),
                 "--benchmark-timeout-factor", "--adaptive-repeats",
             ])
-            spec = _benchmark_spec(args, args.run_spec)
-            self.assertEqual(spec["gates"], {"benchmark_timeout_factor": 1.5, "adaptive_repeats": True})
+            spec, policy, _ = resolve_start(args, Path(root))
+            self.assertEqual(policy, {"benchmark_timeout_factor": 1.5, "adaptive_repeats": True})
+            self.assertEqual(spec, fixtures.SPEC)
             self.assertEqual(json.loads(path.read_text()), fixtures.SPEC)
+            args.run_spec = ""
             with self.assertRaises(RunSpecError):
-                _benchmark_spec(args, "")
+                resolve_start(args, Path(root))
 
     def test_timeout_notes_survive_resume(self):
         from redrsi_serve.investigator import TaskNotesManager

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import fcntl
 import json
 import os
 import pathlib
@@ -21,6 +20,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional
 
+from redrsi_serve.benchmark_policy import add_policy_arguments, resolve_start
 from redrsi_serve.board import SharedOptimizationBoard
 from redrsi_serve.bootstrap import initialize_with_recovery
 from redrsi_serve.engine import ResidentSGLangEngine, _resolve_serving_python
@@ -40,11 +40,9 @@ from redrsi_serve.run_spec import (
     build_operating_point,
     build_stage_report,
     derive_slo_targets,
-    load_run_spec,
     operating_point_declaration,
     spec_budget,
     spec_gates,
-    validate_run_spec,
     workload_from_spec,
 )
 from redrsi_serve.workflow_evolution import WorkflowAndFleetEvolver
@@ -183,23 +181,9 @@ def _finalize_stage_report(board: SharedOptimizationBoard, run_spec: Dict[str, A
     board.set_stage_report(report)
 
 
-def _benchmark_spec(args: argparse.Namespace, path: str) -> Optional[Dict[str, Any]]:
-    """Fold CLI switches into the frozen RunSpec before launch and resume checks."""
-    spec = load_run_spec(path) if path else None
-    overrides = {k: getattr(args, k) for k in ("adaptive_repeats", "benchmark_timeout_factor")
-                 if getattr(args, k, None) is not None}
-    if overrides:
-        if spec is None:
-            raise RunSpecError("benchmark policy requires --run-spec")
-        spec["gates"] = {**(spec.get("gates") or {}), **overrides}
-        validate_run_spec(spec)
-    gates = (spec or {}).get("gates") or {}
-    if (gates.get("adaptive_repeats") or gates.get("benchmark_timeout_factor")) and getattr(args, "agent_session_spec", ""):
-        raise RunSpecError("benchmark policy requires the closed-loop request collector")
-    return spec
-
-
 def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) -> int:
+    import fcntl
+
     enable_child_subreaper()
     repo_root = pathlib.Path(__file__).resolve().parents[1]
     load_dotenv_if_present([pathlib.Path.cwd(), repo_root])
@@ -208,13 +192,6 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
     model_path = pathlib.Path(args.model).resolve()
     if not model_path.exists():
         raise FileNotFoundError(f"Model path does not exist: {model_path}")
-    spec_path = getattr(args, "run_spec", "")
-    if not spec_path and args.resume_dir and (run_dir / "run_spec.json").is_file():
-        spec_path = str(run_dir / "run_spec.json")
-    run_spec = _benchmark_spec(args, spec_path)
-    if run_spec is not None:
-        _apply_run_spec_to_args(args, run_spec)
-
     resuming = bool(args.resume_dir)
     # Lifetime ownership is an OS lease, not a stale PID file. All physical
     # accelerators on this pod are currently managed as one evaluation target.
@@ -225,6 +202,10 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
     except BlockingIOError:
         owner_lock.close()
         raise RuntimeError("Another RedRSI-Serve controller owns this pod's accelerators")
+    # Resolve again under the accelerator lease before touching the checkpoint.
+    run_spec, policy, resumed_op = resolve_start(args, run_dir)
+    if run_spec is not None:
+        _apply_run_spec_to_args(args, run_spec)
     run_dir.mkdir(parents=True, exist_ok=True)
     llm.audit_dir = run_dir / "llm_calls"
     (run_dir / "daemon.pid").write_text(str(os.getpid()), encoding="utf-8")
@@ -304,28 +285,15 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
     restored = board.restore_from_existing() if resuming else False
     if getattr(args, "engine_internal_only", False):
         board.engine_internal_only = True
-    if restored:
-        restored_spec = copy.deepcopy(board.run_spec)
-        if restored_spec is not None and run_spec is None:
-            raise RunSpecError("The frozen RunSpec is missing. Supply the original --run-spec to resume.")
-        if run_spec is not None:
-            if restored_spec is None:
-                msg = "Cannot attach a RunSpec to a restored legacy run; start a new stage instead (stage transitions must relock the baseline)."
-                board.request_failure(msg); raise RunSpecError(msg)
-            if restored_spec != run_spec:
-                msg = "Resume cannot change the frozen RunSpec; start a new stage instead (stage transitions must relock the baseline)."
-                board.request_failure(msg); raise RunSpecError(msg)
-        if board.operating_point is None and (restored_spec is not None or run_spec is not None):
-            msg = "Restored RunSpec has no saved OperatingPoint; start a new stage instead of resuming."
-            board.request_failure(msg); raise RunSpecError(msg)
     if run_spec is not None:
+        if restored:
+            if resumed_op is None:
+                raise RunSpecError("Missing saved OperatingPoint")
+            resumed_op["track_regression_cap_pct"] = spec_gates(run_spec)["track_regression_cap_pct"]
+            resumed_op["effective_slo"] = derive_slo_targets(run_spec)["effective_slo"]
+            board.set_operating_point(resumed_op)
         board.set_run_spec(run_spec)
         _install_frozen_launch_keys(board, run_spec)
-        if restored:
-            op = board.operating_point
-            # Existing v1.2 checkpoints predate the persisted exploration cap.
-            op["track_regression_cap_pct"] = spec_gates(run_spec)["track_regression_cap_pct"]
-            op["effective_slo"] = derive_slo_targets(run_spec)["effective_slo"]
         engine.operating_point = board.operating_point
 
     scenario_id = compute_scenario_id(
@@ -450,6 +418,7 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
             decl.setdefault("expected_serving_width", width)
             op = build_operating_point(
                 effective_spec,
+                benchmark_policy=policy,
                 serving_width=width,
                 baseline_measurement=baseline_meas,
                 baseline_request_latencies_ms=init_info.get("baseline_request_latencies_ms"),
@@ -480,6 +449,7 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
             print(f"[RedRSI-Serve] Bootstrap-only mode finished cleanly -> {run_dir / 'reference_pack.json'}", flush=True)
             return 0
         (run_dir / "search_protocol.json").write_text(json.dumps({
+            "benchmark_policy": policy,
             "search_started_ts": time.time(), "agent_mode": args.agent_mode,
             "cold_only_runtime": cold_only,
             "engine_internal_only": board.engine_internal_only,
@@ -633,16 +603,13 @@ def _make_initial_board_snapshot(args: argparse.Namespace) -> Dict[str, Any]:
     }
     if getattr(args, "run_spec", ""):
         try:
-            spec = _benchmark_spec(args, args.run_spec)
+            spec, _, _ = resolve_start(args, pathlib.Path(args.run_dir or "."))
             snap.update(run_spec=spec, slo=spec.get("slo"), gates=spec.get("gates"))
         except Exception:
             pass
     return snap
 
 def cmd_start(args: argparse.Namespace) -> int:
-    # Fail fast before spawning a detached daemon on a malformed contract.
-    if getattr(args, "run_spec", "") or not args.resume_dir:
-        _benchmark_spec(args, getattr(args, "run_spec", ""))
     ts = time.strftime("%Y%m%d-%H%M%S")
     base_runs = pathlib.Path(args.runs_root)
     if args.resume_dir:
@@ -652,6 +619,8 @@ def cmd_start(args: argparse.Namespace) -> int:
     else:
         run_dir = (base_runs / f"redrsi-{ts}").resolve()
 
+    # Reject invalid policies and incompatible resumes before launching a daemon.
+    resolve_start(args, run_dir)
     if args._internal_worker or args.foreground:
         return _run_controller_foreground(args, run_dir)
 
@@ -731,6 +700,8 @@ def _pid_is_alive(pid: int) -> bool:
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
+    import fcntl
+
     board_fp = resolve_board_file(args.run_dir or None)
     run_dir = board_fp.parent
     signaled: List[tuple[str, int, pathlib.Path]] = []
@@ -903,10 +874,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--ssh-port", type=int, default=2345, help="SSH port for peer nodes")
     p_start.add_argument("--launch-cmd", default="", help="Optional custom launch command")
     p_start.add_argument("--launch-json", default="", help="Optional JSON dict of initial deployment overrides")
-    p_start.add_argument("--benchmark-timeout-factor", type=float, nargs="?", const=1.5,
-                         help="RunSpec only: cancel a full candidate window at this multiple of best validated time (default when set: 1.5)")
-    p_start.add_argument("--adaptive-repeats", action="store_true", default=None,
-                         help="RunSpec only: decide after 1-3 windows using baseline noise and agreement")
+    add_policy_arguments(p_start)
     p_start.add_argument("--run-spec", default="", help="Frozen 红藤 RunSpec JSON (SLO/workload/operating point/gates/budget); freezes the working point")
     p_start.add_argument("--runs-root", default="./runs", help="Parent directory for run artifacts (default: ./runs)")
     p_start.add_argument("--run-dir", default="", help="Explicit run directory path (default: ./runs/redrsi-<timestamp>)")

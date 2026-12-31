@@ -47,15 +47,31 @@ current calibrated reference by the gain threshold in both blocks. A borderline 
 block can receive one new screen before a separate confirmation. No confirmation is
 retried.
 
-For long RunSpec trials, two optional gates change that measurement policy:
+### Benchmark policy
 
-- `gates.benchmark_timeout_factor` cancels one full candidate window at that multiple
+Use `--benchmark-policy examples/benchmark_policy.example.json` at start or resume.
+The controller keeps these options outside the frozen RunSpec. CLI switches take
+precedence over the policy file. Unspecified settings carry over from the
+checkpoint. Legacy RunSpec 1.3 gates are accepted as input, including on an
+explicitly supplied RunSpec at resume. Only the benchmark fields migrate.
+Changes to SLO, load, operating point, exploration cap or budget still require a
+new stage. Changes apply to future trials only. The operating point, search
+protocol and new trial records expose the selected `benchmark_policy`.
+
+- `gain_multiplier`, `drift_floor_pct`, and `drift_backstop_trials` control the
+  noise-derived thresholds and drift retest cadence. They default to 2, 3 and 100.
+- `noise_band_pct` overrides the measured adaptive band. Set it to null to
+  derive the band from the three original baseline durations again.
+- `--no-benchmark-timeout` disables the deadline. `--no-adaptive-repeats`
+  restores conventional repeats and clears the adaptive threshold and band.
+
+- `benchmark_timeout_factor` cancels one full candidate window at that multiple
   of the best validated drain. Each window gets its own deadline, the result is
   `TIMEOUT / REJECT`, and a partial response has no performance score. A timeout is a
   policy rejection: it counts once toward the no-gain budget and records the budget
   failure in experience, but is neither an INVALID retry nor an ERROR.
-- `gates.adaptive_repeats` measures one to three windows using the baseline's observed
-  noise band and vote agreement; `gates.adaptive_min_gain_pct` supplies its vote
+- `adaptive_repeats` measures one to three windows using the baseline's observed
+  noise band and vote agreement; `adaptive_min_gain_pct` supplies its vote
   threshold (default 0). A single-window adoption sets `confirmed=false`; downstream
   readers must read `champion_confirmed` rather than assume every ADOPT was confirmed.
   A borderline first block still earns one fresh screen. See
