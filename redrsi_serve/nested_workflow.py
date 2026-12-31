@@ -1114,6 +1114,11 @@ class ParallelNestedWorkflowRunner:
                 "implement": imp_out,
                 "patch_request": {
                     "req_id": req.req_id,
+                    "proposal_id": req.proposal_id,
+                    "root_proposal_id": req.root_proposal_id,
+                    "parent_proposal_id": req.parent_proposal_id,
+                    "origin": req.origin,
+                    "repair_count": req.repair_count,
                     "target_scope": req.target_scope,
                     "hypothesis": req.hypothesis,
                     "eval_mode": req.declared_eval_tier,
