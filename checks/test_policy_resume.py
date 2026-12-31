@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from checks.test_hongteng_gates import SPEC, drain_of, window
-from redrsi_serve.benchmark_policy import resolve_start
+from redrsi_serve.benchmark_policy import DEFAULT_POLICY, resolve_start
 from redrsi_serve.board import SharedOptimizationBoard
 from redrsi_serve.run import _build_parser, cmd_start
 from redrsi_serve.run_spec import RunSpecError, build_operating_point, update_champion
@@ -45,8 +45,8 @@ class PolicyResumeTests(unittest.TestCase):
     def test_migrate_preserve_champion_and_change_only_policy(self):
         spec, policy, op = self.resume("--adaptive-repeats", "--benchmark-timeout-factor",
                                        "--adaptive-min-gain-pct", "1", "--noise-band-pct", "4")
-        self.assertEqual(spec["gates"], {"track_regression_cap_pct": 10})
-        self.assertEqual(policy["gain_multiplier"], 2)
+        self.assertEqual(spec["gates"], dict(self.spec["gates"], drift_floor_pct=3.0))
+        self.assertNotIn("gain_multiplier", policy)
         self.assertEqual(op["noise_band_pct"], 4)
         self.assertEqual(op["g"], 1)
         self.assertEqual(op["best_validated_ms"], drain_of(330))
@@ -70,12 +70,14 @@ class PolicyResumeTests(unittest.TestCase):
     def test_policy_file_cli_precedence_and_measured_band(self):
         path = self.root / "override.json"
         path.write_text(json.dumps({"benchmark_timeout_factor": 2, "adaptive_repeats": True,
-                                    "adaptive_min_gain_pct": 0, "drift_floor_pct": 0,
+                                    "adaptive_min_gain_pct": 0,
                                     "drift_backstop_trials": 20}))
         _, _, op = self.resume("--benchmark-policy", str(path), "--benchmark-timeout-factor", "1.2")
         self.assertEqual(op["benchmark_timeout_factor"], 1.2)
         self.assertAlmostEqual(op["noise_band_pct"], 8, places=3)
-        self.assertEqual(op["drift_threshold"], 0)
+        self.assertEqual(op["drift_threshold"], self.op["drift_threshold"])
+        self.assertEqual(op["benchmark_policy"]["drift_backstop_trials"], 20)
+        self.assertEqual(op["benchmark_policy"]["noise_band_pct"], op["noise_band_pct"])
         self.assertEqual(op["g"], 0)
 
     def test_preflight_cannot_change_frozen_fields_or_write(self):
@@ -83,6 +85,7 @@ class PolicyResumeTests(unittest.TestCase):
         other = self.root / "other.json"
         for group, field in (("operating_point", "client_concurrency"), ("workload", "isl"),
                              ("budget", "wall_minutes"), ("gates", "track_regression_cap_pct"),
+                             ("gates", "gain_multiplier"), ("gates", "drift_floor_pct"),
                              ("gates", "unknown")):
             edited = copy.deepcopy(self.spec)
             edited[group][field] = 123
@@ -116,7 +119,7 @@ class PolicyResumeTests(unittest.TestCase):
         self.save(spec, op)
         _, policy, _ = self.resume("--benchmark-policy", str(path),
                                    "--no-adaptive-repeats", "--no-benchmark-timeout")
-        self.assertEqual(policy, {"adaptive_repeats": False, "gain_multiplier": 2})
+        self.assertEqual(policy, DEFAULT_POLICY)
         path.write_text('{"noise_band_pct": null}')
         _, _, automatic = self.resume("--benchmark-policy", str(path))
         self.assertAlmostEqual(automatic["noise_band_pct"], 8, places=3)
@@ -134,3 +137,56 @@ class PolicyResumeTests(unittest.TestCase):
         self.assertEqual(resumed["best_validated_ms"], drain_of(340))
         self.assertEqual(resumed["champion_snapshot"]["drain_ms"], drain_of(310))
         self.assertFalse(resumed["champion_confirmed"])
+
+    def test_policy_cannot_override_frozen_thresholds(self):
+        path = self.root / "policy.json"
+        for key in ("gain_multiplier", "drift_floor_pct"):
+            with self.subTest(key=key), self.assertRaisesRegex(RunSpecError, "unknown"):
+                path.write_text(json.dumps({key: 3}))
+                self.resume("--benchmark-policy", str(path))
+
+    def test_effective_defaults_survive_changed_code_defaults(self):
+        spec, policy, op = self.resume()
+        self.assertEqual(policy, {
+            "adaptive_repeats": False, "adaptive_min_gain_pct": 0.0, "noise_band_pct": None,
+            "benchmark_timeout_factor": None, "drift_backstop_trials": 100,
+        })
+        self.assertEqual(op["benchmark_policy"], policy)
+        self.save(spec, op)
+        with patch.dict(DEFAULT_POLICY, drift_backstop_trials=999), patch.dict(
+            "redrsi_serve.run_spec.DEFAULT_GATES", gain_multiplier=5.0, drift_floor_pct=9.0
+        ):
+            _, resumed, updated = self.resume("--benchmark-timeout-factor")
+        self.assertEqual(resumed["drift_backstop_trials"], 100)
+        self.assertEqual(updated["g"], 3.0)
+        self.assertEqual(updated["drift_threshold"], 2.25)
+
+    def test_explicit_old_spec_does_not_reenable_saved_options(self):
+        self.spec["gates"].update(adaptive_repeats=True, adaptive_min_gain_pct=1,
+                                  benchmark_timeout_factor=1.5, drift_backstop_trials=20)
+        old = self.root / "original.json"
+        old.write_text(json.dumps(self.spec))
+        self.op.update(adaptive_repeats=True, g=1, noise_band_pct=4, benchmark_timeout_factor=1.5)
+        self.save(self.spec, self.op)
+        spec, policy, op = self.resume("--no-adaptive-repeats", "--no-benchmark-timeout")
+        self.save(spec, op)
+        _, restored, updated = self.resume("--run-spec", str(old))
+        self.assertEqual(restored, policy)
+        self.assertFalse(restored["adaptive_repeats"])
+        self.assertIsNone(restored["benchmark_timeout_factor"])
+        self.assertNotIn("adaptive_repeats", updated)
+        self.assertEqual(restored["drift_backstop_trials"], 20)
+        self.assertEqual(updated["g"], 3.0)
+
+    def test_nondefault_frozen_gates_survive_toggling_adaptive(self):
+        self.spec["gates"].update(gain_multiplier=4, drift_floor_pct=0)
+        self.op["cv_req"] = 2
+        self.save(self.spec, self.op)
+        spec, _, adaptive = self.resume("--adaptive-repeats", "--adaptive-min-gain-pct", "1")
+        self.assertEqual(adaptive["g"], 1)
+        self.save(spec, adaptive)
+        _, _, fixed = self.resume("--no-adaptive-repeats")
+        self.assertAlmostEqual(fixed["g"], 4 * 2 / 10 ** 0.5, places=5)
+        self.assertEqual(fixed["eps"], fixed["g"])
+        for key in ("eps", "drift_threshold", "n_repeats"):
+            self.assertEqual(adaptive[key], fixed[key])

@@ -7,13 +7,16 @@ import json
 import statistics
 from pathlib import Path
 
-from .run_spec import RunSpecError, _int, _num, derive_noise_gates
+from .run_spec import DEFAULT_GATES, RunSpecError, _int, _num, derive_noise_gates
 
-POLICY_KEYS = frozenset({
-    "adaptive_repeats", "adaptive_min_gain_pct", "noise_band_pct",
-    "benchmark_timeout_factor", "gain_multiplier", "drift_floor_pct",
-    "drift_backstop_trials",
-})
+DEFAULT_POLICY = {
+    "adaptive_repeats": False,
+    "adaptive_min_gain_pct": 0.0,
+    "noise_band_pct": None,  # Resolve from the baseline when adaptive repeats are enabled.
+    "benchmark_timeout_factor": None,
+    "drift_backstop_trials": 100,
+}
+POLICY_KEYS = frozenset(DEFAULT_POLICY)
 
 
 def add_policy_arguments(parser):
@@ -35,8 +38,10 @@ def split_spec(spec):
     clean = copy.deepcopy(spec)
     gates = clean.get("gates") or {}
     policy = {k: gates.pop(k) for k in POLICY_KEYS if k in gates}
-    if clean.get("gates") == {}:
-        clean.pop("gates", None)
+    # Persist resolved thresholds so changed code defaults cannot move an existing gate.
+    for key in ("gain_multiplier", "drift_floor_pct"):
+        gates.setdefault(key, DEFAULT_GATES[key])
+    clean["gates"] = gates
     return clean, policy
 
 
@@ -48,16 +53,17 @@ def validate_policy(policy):
         raise RunSpecError(f"unknown benchmark policy keys: {sorted(unknown)}")
     if type(policy.get("adaptive_repeats", False)) is not bool:
         raise RunSpecError("adaptive_repeats must be a boolean")
-    for key in ("adaptive_min_gain_pct", "noise_band_pct", "drift_floor_pct"):
-        if key in policy:
-            _num(policy[key], key, minimum=0.0)
-    if "gain_multiplier" in policy:
-        _num(policy["gain_multiplier"], "gain_multiplier", minimum=0.0, allow_zero=False)
+    if "adaptive_min_gain_pct" in policy:
+        _num(policy["adaptive_min_gain_pct"], "adaptive_min_gain_pct", minimum=0.0)
+    if policy.get("noise_band_pct") is not None:
+        _num(policy["noise_band_pct"], "noise_band_pct", minimum=0.0)
     if "drift_backstop_trials" in policy:
         _int(policy["drift_backstop_trials"], "drift_backstop_trials", minimum=1)
-    if "benchmark_timeout_factor" in policy:
+    if policy.get("benchmark_timeout_factor") is not None:
         _num(policy["benchmark_timeout_factor"], "benchmark_timeout_factor", minimum=1.0)
-    if not policy.get("adaptive_repeats") and policy.keys() & {"adaptive_min_gain_pct", "noise_band_pct"}:
+    if not policy.get("adaptive_repeats") and (
+        policy.get("adaptive_min_gain_pct") or policy.get("noise_band_pct") is not None
+    ):
         raise RunSpecError("adaptive_min_gain_pct and noise_band_pct require adaptive_repeats")
 
 
@@ -78,27 +84,25 @@ def resolve_policy(args, spec, previous):
         overrides["benchmark_timeout_factor"] = None
     if spec is None and (overrides or getattr(args, "benchmark_policy", None)):
         raise RunSpecError("benchmark policy requires --run-spec")
-    policy = dict(previous)
+    if spec is None:
+        return {}
+    policy = {**DEFAULT_POLICY, **previous}
     if overrides.get("adaptive_repeats") is False:
-        policy.pop("adaptive_min_gain_pct", None)
-        policy.pop("noise_band_pct", None)
-    for k, v in overrides.items():
-        if v is None and k in ("benchmark_timeout_factor", "noise_band_pct"):
-            policy.pop(k, None)
-        else:
-            policy[k] = v
+        policy.update(adaptive_min_gain_pct=0.0, noise_band_pct=None)
+    policy.update(overrides)
     validate_policy(policy)
     if (policy.get("adaptive_repeats") or policy.get("benchmark_timeout_factor")) and getattr(args, "agent_session_spec", ""):
         raise RunSpecError("benchmark policy requires the closed-loop request collector")
     return policy
 
 
-def apply_policy(op, policy, *, drains=None):
+def apply_policy(op, policy, *, frozen_gates, drains=None):
     """Refresh derived settings using the original baseline. Keep the current champion."""
     validate_policy(policy)
+    policy = {**DEFAULT_POLICY, **policy}
     gates = derive_noise_gates(
         cv_req_pct=op.get("cv_req"), cv_run_pct=op.get("cv_run"),
-        n_requests=op["requests"], gates=policy,
+        n_requests=op["requests"], gates=frozen_gates,
     )
     for key in ("cv_eff", "g", "eps", "n_repeats", "drift_threshold"):
         op[key] = gates[key]
@@ -116,12 +120,13 @@ def apply_policy(op, policy, *, drains=None):
             raise RunSpecError("adaptive repeats require three valid baseline durations")
         for t in drains:
             _num(t, "baseline duration", minimum=0.0, allow_zero=False)
-        center = statistics.median(drains)
-        measured = max(abs(center / t - 1) for t in drains) * 100
+        if policy["noise_band_pct"] is None:
+            center = statistics.median(drains)
+            policy["noise_band_pct"] = max(abs(center / t - 1) for t in drains) * 100
         op["adaptive_repeats"] = True
-        op["noise_band_pct"] = policy.get("noise_band_pct", measured)
-        op["g"] = policy.get("adaptive_min_gain_pct", 0.0)
-    if "benchmark_timeout_factor" in policy:
+        op["noise_band_pct"] = policy["noise_band_pct"]
+        op["g"] = policy["adaptive_min_gain_pct"]
+    if policy.get("benchmark_timeout_factor") is not None:
         op["benchmark_timeout_factor"] = policy["benchmark_timeout_factor"]
         best = [op["baseline_ms"]]
         if "best_validated_ms" in op:
@@ -154,7 +159,7 @@ def resolve_start(args, run_dir):
     saved, legacy = split_spec(original)
     source = path or run_dir / "run_spec.json"
     raw = load_run_spec(source) if path or source.is_file() else None
-    spec, supplied = split_spec(raw)
+    spec, _ = split_spec(raw)
     if saved != spec:
         raise RunSpecError("Resume cannot change the frozen RunSpec; start a new stage instead.")
     if saved is None:
@@ -163,12 +168,14 @@ def resolve_start(args, run_dir):
     op = checkpoint.get("operating_point")
     if not isinstance(op, dict) or not op.get("requests") or not checkpoint.get("baseline_tok_s"):
         raise RunSpecError("Restored RunSpec has no locked baseline and operating point")
-    previous = op.get("benchmark_policy", legacy)
-    # Only an explicitly supplied legacy file can override saved preferences.
-    base = {**previous, **supplied} if path else previous
-    policy = resolve_policy(args, spec, base)
+    # A re-supplied legacy spec proves contract compatibility only. It must
+    # never turn on features the user explicitly disabled on an earlier resume.
+    previous = {**DEFAULT_POLICY, **op.get("benchmark_policy", legacy)}
+    if previous["adaptive_repeats"] and previous["noise_band_pct"] is None:
+        previous["noise_band_pct"] = op.get("noise_band_pct")
+    policy = resolve_policy(args, spec, previous)
     if policy != previous:
-        apply_policy(op, policy)
+        apply_policy(op, policy, frozen_gates=spec["gates"])
     else:
         op["benchmark_policy"] = dict(policy)
-    return spec, policy, op
+    return spec, op["benchmark_policy"], op

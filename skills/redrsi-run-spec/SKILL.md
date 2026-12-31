@@ -117,6 +117,8 @@ Markdown 摘要（主要是 `target_scope` / prerequisite / mechanism / speedup�
     "expected_serving_width": 12
   },
   "gates": {
+    "gain_multiplier": 2.0,
+    "drift_floor_pct": 3.0,
     "track_regression_cap_pct": 25.0
   },
   "budget": {

@@ -52,19 +52,29 @@ retried.
 Use `--benchmark-policy examples/benchmark_policy.example.json` at start or resume.
 The controller keeps these options outside the frozen RunSpec. CLI switches take
 precedence over the policy file. Unspecified settings carry over from the
-checkpoint. Legacy RunSpec 1.3 gates are accepted as input, including on an
-explicitly supplied RunSpec at resume. Only the benchmark fields migrate.
-Changes to SLO, load, operating point, exploration cap or budget still require a
-new stage. Changes apply to future trials only. The operating point, search
-protocol and new trial records expose the selected `benchmark_policy`.
+checkpoint. New runs can import the five policy fields from legacy RunSpec
+1.3 gates. On resume, an explicit `--run-spec` only checks the frozen contract.
+Its legacy policy fields cannot override the saved policy. Use dedicated CLI
+flags or `--benchmark-policy` to change future trials. The operating point,
+search protocol and new trial records include all five effective values.
 
-- `gain_multiplier`, `drift_floor_pct`, and `drift_backstop_trials` control the
-  noise-derived thresholds and drift retest cadence. They default to 2, 3 and 100.
+`gates.gain_multiplier` (default 2) and `gates.drift_floor_pct` (default 3)
+stay frozen with the SLO, workload, operating conditions, exploration cap and
+budget. Enabling adaptive repeats replaces the conventional gain threshold
+`g = max(gain_multiplier * cv_eff, drift_floor_pct)` with `adaptive_min_gain_pct`
+and changes the confirmation path. The frozen inputs still determine `eps`
+and `drift_threshold`. Disabling adaptive repeats restores the conventional
+threshold from the original baseline. Past outcomes and champion confirmation
+are preserved.
+
+- `drift_backstop_trials` defaults to 100 and sets the drift retest cadence.
+- `adaptive_repeats` defaults to false. `benchmark_timeout_factor` and
+  `noise_band_pct` default to null. With adaptive repeats enabled the measured
+  or specified band is saved as a percentage.
 - `noise_band_pct` overrides the measured adaptive band. Set it to null to
   derive the band from the three original baseline durations again.
 - `--no-benchmark-timeout` disables the deadline. `--no-adaptive-repeats`
   restores conventional repeats and clears the adaptive threshold and band.
-
 - `benchmark_timeout_factor` cancels one full candidate window at that multiple
   of the best validated drain. Each window gets its own deadline, the result is
   `TIMEOUT / REJECT`, and a partial response has no performance score. A timeout is a

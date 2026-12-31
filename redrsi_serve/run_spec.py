@@ -40,6 +40,8 @@ DEFAULT_FROZEN_LAUNCH_KEYS: Tuple[str, ...] = (
 )
 
 DEFAULT_GATES: Dict[str, Any] = {
+    "gain_multiplier": 2.0,
+    "drift_floor_pct": 3.0,
     "track_regression_cap_pct": 25.0,
 }
 
@@ -138,6 +140,10 @@ def validate_run_spec(spec: Any) -> Dict[str, Any]:
         # Accept historical RunSpec 1.3 files with embedded benchmark options.
         from .benchmark_policy import split_spec, validate_policy
         validate_policy(split_spec(spec)[1])
+        if "gain_multiplier" in gates:
+            _num(gates["gain_multiplier"], "gates.gain_multiplier", minimum=0.0, allow_zero=False)
+        if "drift_floor_pct" in gates:
+            _num(gates["drift_floor_pct"], "gates.drift_floor_pct", minimum=0.0)
         if "track_regression_cap_pct" in gates:
             _num(gates["track_regression_cap_pct"], "gates.track_regression_cap_pct", minimum=0.0)
 
@@ -307,10 +313,10 @@ def derive_noise_gates(
     gates: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Derive the fixed-repeat decision thresholds from the baseline (§4.3)."""
-    gcfg = gates or {}
+    gcfg = {**DEFAULT_GATES, **(gates or {})}
     n = max(1, int(n_requests or 1))
-    multiplier = float(gcfg.get("gain_multiplier") or 2.0)
-    drift_floor = float(gcfg.get("drift_floor_pct", 3.0))
+    multiplier = float(gcfg["gain_multiplier"])
+    drift_floor = float(gcfg["drift_floor_pct"])
     cv_req = float(cv_req_pct) if _is_number(cv_req_pct) else 0.0
     cv_run = float(cv_run_pct) if _is_number(cv_run_pct) else 0.0
     cv_eff = cv_req / math.sqrt(float(n))
@@ -539,7 +545,7 @@ def build_operating_point(
         op["champion_all_feasible"] = op["baseline_all_feasible"]
     from .benchmark_policy import apply_policy, split_spec
     policy = benchmark_policy if benchmark_policy is not None else split_spec(spec)[1]
-    apply_policy(op, policy, drains=baseline_run_drains_ms)
+    apply_policy(op, policy, frozen_gates=spec_gates(spec), drains=baseline_run_drains_ms)
     op.setdefault("champion_all_feasible", champion_wm["feasible"])
     return op
 

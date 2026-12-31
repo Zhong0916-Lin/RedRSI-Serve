@@ -37,8 +37,11 @@ class PolicyTests(unittest.TestCase):
                 "--benchmark-timeout-factor", "--adaptive-repeats",
             ])
             spec, policy, _ = resolve_start(args, Path(root))
-            self.assertEqual(policy, {"benchmark_timeout_factor": 1.5, "adaptive_repeats": True})
-            self.assertEqual(spec, fixtures.SPEC)
+            self.assertEqual(policy, {
+                "benchmark_timeout_factor": 1.5, "adaptive_repeats": True,
+                "adaptive_min_gain_pct": 0.0, "noise_band_pct": None, "drift_backstop_trials": 100,
+            })
+            self.assertEqual(spec, dict(fixtures.SPEC, gates={"gain_multiplier": 2.0, "drift_floor_pct": 3.0}))
             self.assertEqual(json.loads(path.read_text()), fixtures.SPEC)
             args.run_spec = ""
             with self.assertRaises(RunSpecError):

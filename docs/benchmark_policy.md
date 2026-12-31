@@ -15,10 +15,18 @@
 
 - 显式命令行开关优先，其次是 `--benchmark-policy` JSON 文件。文件只需写要修改的字段。恢复时省略的设置继承自上次保存的策略。新实验默认关闭自适应复测和超时。
 - `--no-adaptive-repeats` 恢复常规复测并清除自适应投票门槛和波动范围。使用 `--no-benchmark-timeout` 关闭超时。策略文件中的 `"noise_band_pct": null` 恢复基线推导，`"benchmark_timeout_factor": null` 关闭超时。
-- RunSpec 1.3 旧文件里的策略字段仍可读取。显式传入旧文件会覆盖对应的已保存选项。新写出的 `run_spec.json` 不再包含这七个字段。普通续跑只需 `--resume-dir`。无 RunSpec 的历史任务仍需原模式续跑。
-- 本次策略记录在 `operating_point.json` 和 `search_protocol.json` 的 `benchmark_policy` 中，后续 `trial_records.jsonl` 也会记录各次策略。变更不会修改历史成绩或确认状态。更新只在启动和续跑边界生效。
-- `gain_multiplier`、`drift_floor_pct`、`drift_backstop_trials` 的默认值分别是 2、3、100，控制噪声推导和定期漂移复测。RunSpec 中的 `track_regression_cap_pct` 和预算继续冻结。
-- `adaptive_min_gain_pct` 是自适应投票的最低收益，默认为 0。原有 `--min-gain-pct` 用于传统流程。压测策略的数值均使用百分数，例如 4 表示 4%。
+- 新建实验时可从旧版 RunSpec 1.3 的 `gates` 导入下表五项。续跑时以检查点为准。即使再次传入旧 `--run-spec`，也只核对冻结字段，忽略文件中的旧策略值。要调整策略，请使用 `--benchmark-policy` 或专用开关。无 RunSpec 的历史任务仍按原模式续跑。
+- `operating_point.json` 和 `search_protocol.json` 的 `benchmark_policy` 保存全部五项生效值，后续 `trial_records.jsonl` 也记录当次策略。变更只影响后续评测，保留历史成绩和冠军确认状态。
+
+| 可调整字段 | 默认值 | 作用 |
+| --- | --- | --- |
+| `adaptive_repeats` | `false` | 开启一至三轮自适应复测 |
+| `adaptive_min_gain_pct` | `0` | 自适应模式下的最低收益百分比 |
+| `noise_band_pct` | `null` | 开启自适应后从三次基线耗时推导并保存实际百分比，也可直接指定，如 4 表示 4% |
+| `benchmark_timeout_factor` | `null` | 默认关闭超时，启用后按最佳耗时的倍数设限 |
+| `drift_backstop_trials` | `100` | 定期漂移复测间隔，单位为试验次数 |
+
+`gain_multiplier` 和 `drift_floor_pct` 保留在冻结的 `RunSpec.gates` 中，默认值为 2 和 3。常规模式按 `g = max(gain_multiplier × cv_eff, drift_floor_pct)` 计算收益门槛。**开启自适应复测会把 `g` 改为 `adaptive_min_gain_pct`，同时切换确认流程**。单轮采纳标记为未确认。`eps` 和 `drift_threshold` 仍按冻结参数推导。关闭自适应后使用原基线和冻结参数恢复常规门槛。原有 `--min-gain-pct` 仅用于传统流程。
 
 ## 超时拒绝
 

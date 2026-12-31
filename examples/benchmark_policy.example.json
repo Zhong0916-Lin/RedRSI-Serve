@@ -3,7 +3,5 @@
   "adaptive_repeats": true,
   "noise_band_pct": 4.0,
   "adaptive_min_gain_pct": 1.0,
-  "gain_multiplier": 2.0,
-  "drift_floor_pct": 3.0,
   "drift_backstop_trials": 100
 }

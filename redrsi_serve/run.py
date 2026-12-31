@@ -449,7 +449,7 @@ def _run_controller_foreground(args: argparse.Namespace, run_dir: pathlib.Path) 
             print(f"[RedRSI-Serve] Bootstrap-only mode finished cleanly -> {run_dir / 'reference_pack.json'}", flush=True)
             return 0
         (run_dir / "search_protocol.json").write_text(json.dumps({
-            "benchmark_policy": policy,
+            "benchmark_policy": (board.operating_point or {}).get("benchmark_policy", policy),
             "search_started_ts": time.time(), "agent_mode": args.agent_mode,
             "cold_only_runtime": cold_only,
             "engine_internal_only": board.engine_internal_only,
